@@ -1,0 +1,727 @@
+import React, { useEffect, useState } from 'react';
+import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor } from 'lucide-react';
+import { LOCATIONS, LocationId } from './locations';
+import { CameraMode } from './boat';
+import { PlayerHudState } from './main.ts';
+import {
+  AntiAliasingMode,
+  GraphicsPresetId,
+  GraphicsSettings,
+  HardwareEstimate,
+  LodQuality,
+  PRESET_LABELS,
+  QualityTier,
+  ShadowQuality,
+} from './graphics';
+import { CullingStats } from './culling';
+import { WeatherMode } from './weather';
+
+export interface BoatUIProps {
+  activeLocation: LocationId;
+  onSelectLocation: (id: LocationId) => void;
+  speedKnots: number;
+  cameraMode: CameraMode;
+  onCycleCamera: () => void;
+  muted: boolean;
+  onToggleMute: () => void;
+  rendererBackend: 'WebGPU' | 'WebGL2';
+  sunShift: number;
+  onChangeSunShift: (val: number) => void;
+  weatherMode: WeatherMode;
+  onChangeWeather: (mode: WeatherMode) => void;
+  autopilot: boolean;
+  onToggleAutopilot: () => void;
+  playerState: PlayerHudState;
+  onToggleExitBoat: () => void;
+  graphicsPreset: GraphicsPresetId;
+  activeTier: QualityTier;
+  currentFps: number;
+  hardware: HardwareEstimate;
+  effectiveSettings: GraphicsSettings;
+  onSelectPreset: (preset: GraphicsPresetId) => void;
+  onChangeSettings: (patch: Partial<GraphicsSettings>) => void;
+  onChangeTargetFps: (fps: 30 | 45 | 60) => void;
+  wireframeMode: boolean;
+  onToggleWireframe: (enabled: boolean) => void;
+  cullingStats: CullingStats;
+  hudVisible: boolean;
+  onTouchThrottle: (v: number) => void;
+  onTouchSteer: (v: number) => void;
+}
+
+const CAMERA_LABEL: Record<CameraMode, string> = {
+  helm: '1st Person',
+  chase: 'Chase',
+  free: 'Free',
+};
+
+const PRESET_CHOICES: GraphicsPresetId[] = [
+  'auto',
+  'low',
+  'medium',
+  'high',
+  'ultra',
+];
+
+const SHADOW_CHOICES: Array<{ id: ShadowQuality; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Med' },
+  { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
+];
+
+const AA_CHOICES: Array<{ id: AntiAliasingMode; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'fxaa', label: 'FXAA' },
+  { id: 'smaa', label: 'SMAA' },
+];
+
+const LOD_CHOICES: Array<{ id: LodQuality; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Med' },
+  { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
+];
+
+const WEATHER_CHOICES: Array<{ id: WeatherMode; label: string }> = [
+  { id: 'clear', label: 'Clear' },
+  { id: 'fog', label: 'Fog' },
+  { id: 'rain', label: 'Rain' },
+];
+
+const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="pt-2.5 pb-1 text-[10px] uppercase tracking-[0.09em] text-[#ebe8e1]/42">
+    {children}
+  </div>
+);
+
+const ToggleRow: React.FC<{
+  label: string;
+  enabled: boolean;
+  onChange: (val: boolean) => void;
+}> = ({ label, enabled, onChange }) => (
+  <button
+    type="button"
+    onClick={() => onChange(!enabled)}
+    aria-pressed={enabled}
+    className="w-full flex items-center justify-between py-1.5 cursor-pointer group"
+  >
+    <span className="text-[#ebe8e1]/78 group-hover:text-[#f6f4ef] transition-colors">
+      {label}
+    </span>
+    <span className="flex items-center gap-2 text-[11px] font-data">
+      <span
+        className={`inline-block w-1.5 h-1.5 transition-colors ${
+          enabled ? 'bg-[#f6f4ef]' : 'bg-[#ebe8e1]/22'
+        }`}
+      />
+      <span className={enabled ? 'text-[#f6f4ef]' : 'text-[#ebe8e1]/44'}>
+        {enabled ? 'On' : 'Off'}
+      </span>
+    </span>
+  </button>
+);
+
+const SegmentedRow = <T extends string | number>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Array<{ id: T; label: string }>;
+  value: T;
+  onChange: (id: T) => void;
+}) => (
+  <div className="py-1.5">
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-[#ebe8e1]/78 shrink-0">{label}</span>
+      <div className="flex items-center gap-2.5">
+        {options.map((opt) => (
+          <button
+            key={String(opt.id)}
+            type="button"
+            onClick={() => onChange(opt.id)}
+            className={`cursor-pointer text-[11px] transition-colors ${
+              value === opt.id
+                ? 'text-[#f6f4ef] underline underline-offset-4'
+                : 'text-[#ebe8e1]/46 hover:text-[#ebe8e1]/85'
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  </div>
+);
+
+const SliderRow: React.FC<{
+  label: string;
+  valueText: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  onChange: (val: number) => void;
+  ariaLabel?: string;
+}> = ({ label, valueText, min, max, step, value, onChange, ariaLabel }) => (
+  <div className="py-1.5">
+    <div className="flex items-center justify-between mb-1.5">
+      <span className="text-[#ebe8e1]/78">{label}</span>
+      <span className="font-data text-[11px] text-[#ebe8e1]/55">{valueText}</span>
+    </div>
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="minimal-slider"
+      aria-label={ariaLabel || label}
+    />
+  </div>
+);
+
+export const BoatUI: React.FC<BoatUIProps> = ({
+  activeLocation,
+  onSelectLocation,
+  speedKnots,
+  cameraMode,
+  onCycleCamera,
+  muted,
+  onToggleMute,
+  rendererBackend,
+  sunShift,
+  onChangeSunShift,
+  weatherMode,
+  onChangeWeather,
+  autopilot,
+  onToggleAutopilot,
+  playerState,
+  onToggleExitBoat,
+  graphicsPreset,
+  activeTier,
+  currentFps,
+  hardware,
+  effectiveSettings,
+  onSelectPreset,
+  onChangeSettings,
+  onChangeTargetFps,
+  wireframeMode,
+  onToggleWireframe,
+  cullingStats,
+  hudVisible,
+  onTouchThrottle,
+  onTouchSteer,
+}) => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [hintsFaded, setHintsFaded] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+
+  useEffect(() => {
+    setIsTouchDevice('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    const timer = window.setTimeout(() => setHintsFaded(true), 7000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+    <div
+      className={`pointer-events-none fixed inset-0 z-20 transition-opacity duration-500 ${
+        hudVisible ? 'opacity-100' : 'opacity-0'
+      }`}
+    >
+      {/* Top-Left: Whisper-quiet minimalist location selector (no pills, hairline active underline) */}
+      <nav
+        aria-label="Locations"
+        className="pointer-events-auto fixed left-6 top-5 flex items-center gap-5 max-w-[calc(100vw-3rem)] overflow-x-auto"
+      >
+        {LOCATIONS.map((loc) => {
+          const active = loc.id === activeLocation;
+          return (
+            <button
+              key={loc.id}
+              type="button"
+              onClick={() => onSelectLocation(loc.id)}
+              className={`hud-text-shadow relative py-1 text-[13px] tracking-[0.015em] whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-200 ${
+                active
+                  ? 'text-[#f6f4ef] font-medium'
+                  : 'text-[#e8e5de]/62 hover:text-[#f6f4ef]/90 font-normal'
+              }`}
+            >
+              {loc.shortName}
+              <span
+                className={`absolute left-0 right-0 -bottom-0.5 h-[1px] bg-[#f6f4ef] transition-transform duration-200 origin-left ${
+                  active ? 'scale-x-100 opacity-90' : 'scale-x-0 opacity-0'
+                }`}
+              />
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Bottom-Left: Discreet tabular speed / swimming / depth readout & fading key hint */}
+      <div className="fixed bottom-5 left-6 flex flex-col gap-1">
+        <div className="hud-text-shadow font-data text-[13px] tracking-[0.02em] text-[#f2f0ec]/90">
+          {playerState.mode === 'boat' ? (
+            `${speedKnots.toFixed(1)} kn`
+          ) : playerState.mode === 'underwater' ? (
+            `Underwater · ${playerState.depthM.toFixed(1)}m · ∞ air`
+          ) : playerState.mode === 'swimming' ? (
+            `Swimming · ${playerState.speedMs.toFixed(1)} m/s`
+          ) : playerState.mode === 'wading' ? (
+            `Wading · ${playerState.speedMs.toFixed(1)} m/s`
+          ) : (
+            `On foot · ${playerState.speedMs.toFixed(1)} m/s`
+          )}
+        </div>
+        <div
+          className={`hud-text-shadow text-[11px] tracking-[0.04em] text-[#e5e2db]/70 transition-opacity duration-1000 ${
+            hintsFaded ? 'opacity-25' : 'opacity-80'
+          }`}
+        >
+          {playerState.mode === 'boat'
+            ? 'WASD · Drag · C perspective · E step out · P cruise · H'
+            : 'WASD · Drag · Space jump/up · Ctrl dive · Shift fast · E board'}
+        </div>
+      </div>
+
+      {/* Whisper-quiet center prompt when swimming/walking close to the boat */}
+      {playerState.mode !== 'boat' && playerState.canBoard && (
+        <div className="hud-text-shadow fixed bottom-6 left-1/2 -translate-x-1/2 text-[11.5px] tracking-[0.05em] text-[#f6f4ef]/88">
+          E · Board boat
+        </div>
+      )}
+
+      {/* Bottom-Right: Three minimal controls (Camera / Audio / Settings) */}
+      <div className="pointer-events-auto fixed bottom-5 right-6 flex flex-col items-end gap-2.5">
+        {settingsOpen && (
+          <div className="w-[18.5rem] max-h-[76vh] overflow-y-auto bg-[#101619]/92 border border-[#f2f0ec]/16 px-4 py-3 text-[12px] text-[#ebe8e1] shadow-sm">
+            {/* Quality Presets */}
+            <div className="pb-2.5">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[#ebe8e1]/90 font-medium tracking-[0.01em]">Quality</span>
+                <div className="flex items-center gap-2.5 text-[11px] font-data text-[#ebe8e1]/50">
+                  <span>{currentFps} fps</span>
+                  {graphicsPreset === 'custom' && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPreset('auto')}
+                      className="cursor-pointer font-sans text-[#ebe8e1]/65 hover:text-[#f6f4ef] underline underline-offset-4"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-x-2 gap-y-1.5">
+                {PRESET_CHOICES.map((preset) => {
+                  const selected = graphicsPreset === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => onSelectPreset(preset)}
+                      className={`text-left py-0.5 cursor-pointer text-[11px] transition-colors whitespace-nowrap ${
+                        selected
+                          ? 'text-[#f6f4ef] font-medium underline underline-offset-4'
+                          : 'text-[#ebe8e1]/48 hover:text-[#ebe8e1]/85'
+                      }`}
+                    >
+                      {PRESET_LABELS[preset]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-1.5 text-[10.5px] text-[#ebe8e1]/44 font-data">
+                {graphicsPreset === 'auto'
+                  ? `Auto · ${PRESET_LABELS[activeTier]}`
+                  : graphicsPreset === 'custom'
+                  ? 'Custom'
+                  : PRESET_LABELS[graphicsPreset]}
+              </div>
+            </div>
+
+            {/* Primary controls: weather mood, sun angle & wireframe mode */}
+            <div className="border-t border-[#f2f0ec]/12 py-1.5">
+              <SegmentedRow
+                label="Weather"
+                options={WEATHER_CHOICES}
+                value={weatherMode}
+                onChange={onChangeWeather}
+              />
+              <SliderRow
+                label="Sun angle"
+                valueText={`${sunShift >= 0 ? '+' : ''}${(sunShift * 14).toFixed(0)}°`}
+                min={-0.7}
+                max={0.9}
+                step={0.05}
+                value={sunShift}
+                onChange={onChangeSunShift}
+                ariaLabel="Sun angle shift"
+              />
+              <ToggleRow
+                label="Wireframe"
+                enabled={wireframeMode}
+                onChange={onToggleWireframe}
+              />
+            </div>
+
+            {/* Collapsible unified Advanced controls */}
+            <div className="border-t border-[#f2f0ec]/12 pt-1.5">
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between py-1 text-[11px] tracking-[0.02em] text-[#ebe8e1]/72 hover:text-[#f6f4ef] cursor-pointer transition-colors"
+              >
+                <span>Advanced</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    advancedOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {advancedOpen && (
+                <div className="pb-1 text-[11.5px]">
+                  <SectionLabel>Display</SectionLabel>
+                  <SegmentedRow
+                    label="Target FPS"
+                    options={[
+                      { id: 30 as const, label: '30' },
+                      { id: 45 as const, label: '45' },
+                      { id: 60 as const, label: '60' },
+                    ]}
+                    value={effectiveSettings.targetFps}
+                    onChange={onChangeTargetFps}
+                  />
+                  <SliderRow
+                    label="Render scale"
+                    valueText={`${Math.round(Math.min(1.0, effectiveSettings.resolutionScale) * 100)}%`}
+                    min={0.5}
+                    max={1.0}
+                    step={0.05}
+                    value={Math.min(1.0, effectiveSettings.resolutionScale)}
+                    onChange={(v) => onChangeSettings({ resolutionScale: Math.min(1.0, v) })}
+                  />
+                  <SegmentedRow
+                    label="LoD"
+                    options={LOD_CHOICES}
+                    value={effectiveSettings.lodQuality}
+                    onChange={(v) => onChangeSettings({ lodQuality: v })}
+                  />
+                  <SegmentedRow
+                    label="Anti-aliasing"
+                    options={AA_CHOICES}
+                    value={effectiveSettings.aaMode}
+                    onChange={(v) => onChangeSettings({ aaMode: v })}
+                  />
+
+                  <SectionLabel>Lighting & Water</SectionLabel>
+                  <SegmentedRow
+                    label="Shadows"
+                    options={SHADOW_CHOICES}
+                    value={effectiveSettings.shadowQuality}
+                    onChange={(v) => onChangeSettings({ shadowQuality: v })}
+                  />
+                  <ToggleRow
+                    label="Foliage shadows"
+                    enabled={effectiveSettings.shadowCastFoliage}
+                    onChange={(v) => onChangeSettings({ shadowCastFoliage: v })}
+                  />
+                  <ToggleRow
+                    label="Reflections"
+                    enabled={effectiveSettings.reflectionEnabled}
+                    onChange={(v) => onChangeSettings({ reflectionEnabled: v })}
+                  />
+                  {effectiveSettings.reflectionEnabled && (
+                    <SliderRow
+                      label="Reflection scale"
+                      valueText={`${Math.round(effectiveSettings.reflectionScale * 100)}%`}
+                      min={0.25}
+                      max={1.25}
+                      step={0.05}
+                      value={effectiveSettings.reflectionScale}
+                      onChange={(v) => onChangeSettings({ reflectionScale: v })}
+                    />
+                  )}
+                  <ToggleRow
+                    label="Caustics"
+                    enabled={effectiveSettings.waterCausticsEnabled}
+                    onChange={(v) => onChangeSettings({ waterCausticsEnabled: v })}
+                  />
+
+                  <SectionLabel>Effects</SectionLabel>
+                  <ToggleRow
+                    label="Ambient occlusion"
+                    enabled={effectiveSettings.aoEnabled}
+                    onChange={(v) => onChangeSettings({ aoEnabled: v })}
+                  />
+                  {effectiveSettings.aoEnabled && (
+                    <SliderRow
+                      label="Strength"
+                      valueText={`${Math.round(effectiveSettings.aoStrength * 100)}%`}
+                      min={0.1}
+                      max={1.2}
+                      step={0.05}
+                      value={effectiveSettings.aoStrength}
+                      onChange={(v) => onChangeSettings({ aoStrength: v })}
+                      ariaLabel="AO strength"
+                    />
+                  )}
+                  <ToggleRow
+                    label="Sun rays"
+                    enabled={effectiveSettings.godRaysEnabled}
+                    onChange={(v) => onChangeSettings({ godRaysEnabled: v })}
+                  />
+                  {effectiveSettings.godRaysEnabled && (
+                    <SliderRow
+                      label="Intensity"
+                      valueText={`${Math.round(effectiveSettings.godRaysStrength * 100)}%`}
+                      min={0.1}
+                      max={1.5}
+                      step={0.05}
+                      value={effectiveSettings.godRaysStrength}
+                      onChange={(v) => onChangeSettings({ godRaysStrength: v })}
+                      ariaLabel="Sun ray intensity"
+                    />
+                  )}
+                  <ToggleRow
+                    label="Bloom"
+                    enabled={effectiveSettings.bloomEnabled}
+                    onChange={(v) => onChangeSettings({ bloomEnabled: v })}
+                  />
+                  {effectiveSettings.bloomEnabled && (
+                    <SliderRow
+                      label="Intensity"
+                      valueText={`${Math.round(effectiveSettings.bloomStrength * 100)}%`}
+                      min={0.1}
+                      max={1.8}
+                      step={0.05}
+                      value={effectiveSettings.bloomStrength}
+                      onChange={(v) => onChangeSettings({ bloomStrength: v })}
+                      ariaLabel="Bloom intensity"
+                    />
+                  )}
+                  <ToggleRow
+                    label="Sharpening"
+                    enabled={effectiveSettings.sharpenEnabled}
+                    onChange={(v) => onChangeSettings({ sharpenEnabled: v })}
+                  />
+                  {effectiveSettings.sharpenEnabled && (
+                    <SliderRow
+                      label="Strength"
+                      valueText={`${Math.round(effectiveSettings.sharpenStrength * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={effectiveSettings.sharpenStrength}
+                      onChange={(v) => onChangeSettings({ sharpenStrength: v })}
+                      ariaLabel="Sharpening strength"
+                    />
+                  )}
+                  <ToggleRow
+                    label="Lens fringe"
+                    enabled={effectiveSettings.chromaticEnabled}
+                    onChange={(v) => onChangeSettings({ chromaticEnabled: v })}
+                  />
+                  {effectiveSettings.chromaticEnabled && (
+                    <SliderRow
+                      label="Amount"
+                      valueText={`${Math.round(effectiveSettings.chromaticStrength * 100)}%`}
+                      min={0.02}
+                      max={0.3}
+                      step={0.02}
+                      value={effectiveSettings.chromaticStrength}
+                      onChange={(v) => onChangeSettings({ chromaticStrength: v })}
+                      ariaLabel="Lens fringe amount"
+                    />
+                  )}
+                  <ToggleRow
+                    label="Film grain"
+                    enabled={effectiveSettings.filmGrainEnabled}
+                    onChange={(v) => onChangeSettings({ filmGrainEnabled: v })}
+                  />
+
+                  <SectionLabel>Culling</SectionLabel>
+                  <ToggleRow
+                    label="Frustum culling"
+                    enabled={effectiveSettings.frustumCulling}
+                    onChange={(v) => onChangeSettings({ frustumCulling: v })}
+                  />
+                  <ToggleRow
+                    label="Occlusion culling"
+                    enabled={effectiveSettings.occlusionCulling}
+                    onChange={(v) => onChangeSettings({ occlusionCulling: v })}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Quiet footer */}
+            <div className="border-t border-[#f2f0ec]/12 pt-2 mt-1 text-[10.5px] text-[#ebe8e1]/44 flex items-center justify-between gap-3">
+              <span className="font-data shrink-0">{rendererBackend}</span>
+              <span className="font-data truncate" title={hardware.gpuLabel}>
+                {hardware.gpuLabel}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center gap-5 hud-text-shadow">
+          <button
+            type="button"
+            onClick={onToggleExitBoat}
+            title={playerState.mode === 'boat' ? 'Step out to walk & swim (E)' : 'Return to boat (E)'}
+            className="flex items-center gap-1.5 text-[12px] tracking-[0.02em] text-[#f2f0ec]/82 hover:text-[#ffffff] cursor-pointer transition-colors"
+          >
+            {playerState.mode === 'boat' ? (
+              <>
+                <Waves className="w-3.5 h-3.5 stroke-[1.6]" />
+                <span className="whitespace-nowrap">Swim</span>
+              </>
+            ) : (
+              <>
+                <Anchor className="w-3.5 h-3.5 stroke-[1.6]" />
+                <span className="whitespace-nowrap">
+                  {playerState.canBoard ? 'Board' : `Boat · ${Math.round(playerState.distToBoatM)}m`}
+                </span>
+              </>
+            )}
+          </button>
+
+          {playerState.mode === 'boat' && (
+            <button
+              type="button"
+              onClick={onToggleAutopilot}
+              title="Toggle autopilot cruise (P)"
+              aria-pressed={autopilot}
+              className={`flex items-center gap-1.5 text-[12px] tracking-[0.02em] cursor-pointer transition-colors ${
+                autopilot ? 'text-[#ffffff]' : 'text-[#f2f0ec]/72 hover:text-[#ffffff]'
+              }`}
+            >
+              <Compass className={`w-3.5 h-3.5 stroke-[1.6] ${autopilot ? 'text-[#c9e6d8]' : ''}`} />
+              <span className={`whitespace-nowrap ${autopilot ? 'underline underline-offset-4' : ''}`}>Cruise</span>
+            </button>
+          )}
+
+          {playerState.mode === 'boat' && (
+            <button
+              type="button"
+              onClick={onCycleCamera}
+              title="Cycle perspective (C)"
+              className="flex items-center gap-1.5 text-[12px] tracking-[0.02em] text-[#f2f0ec]/82 hover:text-[#ffffff] cursor-pointer transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5 stroke-[1.6]" />
+              <span className="whitespace-nowrap">{CAMERA_LABEL[cameraMode]}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            className="text-[#f2f0ec]/82 hover:text-[#ffffff] cursor-pointer transition-colors"
+          >
+            {muted ? <VolumeX className="w-4 h-4 stroke-[1.6]" /> : <Volume2 className="w-4 h-4 stroke-[1.6]" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            title="Settings"
+            aria-label="Toggle settings"
+            className={`cursor-pointer transition-colors ${
+              settingsOpen ? 'text-[#ffffff]' : 'text-[#f2f0ec]/82 hover:text-[#ffffff]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 stroke-[1.6]" />
+          </button>
+        </div>
+      </div>
+
+      {/* Minimal real-time culling & LoD readout (ONLY shown during Wireframe mode) */}
+      {wireframeMode && hudVisible && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-[#0a1014]/92 border border-[#f2f0ec]/18 px-3.5 py-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10.5px] font-data text-[#e5e2db]/82 max-w-[92vw]">
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-2 h-2 bg-[#3ee69a]" />
+            LOD0 {cullingStats.lod0}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-2 h-2 bg-[#f2b84b]" />
+            LOD1 {cullingStats.lod1}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-2 h-2 bg-[#b48cff]" />
+            LOD2 {cullingStats.lod2}
+          </span>
+          <span className="text-[#ebe8e1]/35">|</span>
+          <span>Frustum {cullingStats.frustumCulled}</span>
+          <span>Occluded {cullingStats.occlusionCulled}</span>
+          {cullingStats.distanceCulled > 0 && <span>Dist {cullingStats.distanceCulled}</span>}
+          <span className="text-[#f6f4ef]">
+            {cullingStats.visible}/{cullingStats.total}{' '}
+            ({cullingStats.total > 0 ? Math.round(((cullingStats.total - cullingStats.visible) / cullingStats.total) * 100) : 0}% culled)
+          </span>
+        </div>
+      )}
+
+      {/* Discreet touch-only controls */}
+      {isTouchDevice && hudVisible && (
+        <div className="pointer-events-auto fixed bottom-16 inset-x-6 flex items-end justify-between">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onPointerDown={() => onTouchSteer(-1)}
+              onPointerUp={() => onTouchSteer(0)}
+              onPointerLeave={() => onTouchSteer(0)}
+              className="w-11 h-11 bg-[#11171a]/45 border border-[#f2f0ec]/20 text-[#f2f0ec]/80 text-sm"
+              aria-label="Steer port"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => onTouchSteer(1)}
+              onPointerUp={() => onTouchSteer(0)}
+              onPointerLeave={() => onTouchSteer(0)}
+              className="w-11 h-11 bg-[#11171a]/45 border border-[#f2f0ec]/20 text-[#f2f0ec]/80 text-sm"
+              aria-label="Steer starboard"
+            >
+              ›
+            </button>
+          </div>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onPointerDown={() => onTouchThrottle(1)}
+              onPointerUp={() => onTouchThrottle(0)}
+              onPointerLeave={() => onTouchThrottle(0)}
+              className="w-11 h-11 bg-[#11171a]/45 border border-[#f2f0ec]/20 text-[#f2f0ec]/80 text-sm"
+              aria-label="Throttle forward"
+            >
+              ▲
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => onTouchThrottle(-0.6)}
+              onPointerUp={() => onTouchThrottle(0)}
+              onPointerLeave={() => onTouchThrottle(0)}
+              className="w-11 h-11 bg-[#11171a]/45 border border-[#f2f0ec]/20 text-[#f2f0ec]/80 text-sm"
+              aria-label="Throttle reverse"
+            >
+              ▼
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
