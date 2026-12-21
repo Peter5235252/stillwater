@@ -74,6 +74,7 @@ export default function App() {
 
   const [hudVisible, setHudVisible] = useState(true);
   const [fading, setFading] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
   const [exploration, setExploration] = useState<ExplorationHudState>({
     discovered: 0,
     total: 0,
@@ -133,6 +134,7 @@ export default function App() {
         onPlayerStateChanged: (state) => setPlayerState(state),
         onExploreUpdate: (state) => setExploration(state),
         onDiscovery: (name, subtitle) => setDiscoveryToast({ name, subtitle, key: Date.now() }),
+        onPointerLockChanged: (locked) => setPointerLocked(locked),
         onError: (msg) => setError(msg),
       },
       initial.preset,
@@ -256,6 +258,7 @@ export default function App() {
           onTouchSteer={(v) => engineRef.current?.setTouchSteer(v)}
           exploration={exploration}
           discoveryToast={discoveryToast}
+          pointerLocked={pointerLocked}
         />
       )}
     </div>

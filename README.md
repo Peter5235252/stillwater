@@ -41,7 +41,8 @@ bun run preview      # serve the production build on port 4173
 | Input | Boat | On foot / swimming |
 | --- | --- | --- |
 | `W A S D` / arrows | Throttle, reverse, steer | Walk / climb / swim |
-| Mouse drag | Orbit camera | Look around |
+| Click canvas / `L` | Capture mouse for camera look (pointer lock); `L` releases/relocks the cursor | Same |
+| Mouse drag | Fallback camera look when cursor is free (also touch look) | Same |
 | `Space` | Brake | Jump on land / pull up while climbing / swim up underwater |
 | `Ctrl` | — | Dive underwater |
 | `Shift` | — | Sprint / quick-climb / fast swim |

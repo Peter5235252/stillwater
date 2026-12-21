@@ -50,6 +50,7 @@ export interface BoatUIProps {
   onTouchSteer: (v: number) => void;
   exploration: ExplorationHudState;
   discoveryToast: { name: string; subtitle: string; key: number } | null;
+  pointerLocked: boolean;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -232,6 +233,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   onTouchSteer,
   exploration,
   discoveryToast,
+  pointerLocked,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -288,6 +290,13 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           );
         })}
       </nav>
+
+      {/* Subtle center reticle while the cursor is captured */}
+      {pointerLocked && (
+        <div className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+          <span className="block w-[3px] h-[3px] rounded-full bg-[#f2f0ec]/45 shadow-[0_0_4px_rgba(0,0,0,0.6)]" />
+        </div>
+      )}
 
       {/* Top-Right: understated exploration tracker & nearest landmark waypoint compass */}
       {exploration.total > 0 && (
@@ -368,13 +377,15 @@ export const BoatUI: React.FC<BoatUIProps> = ({
             hintsFaded ? 'opacity-25' : 'opacity-80'
           }`}
         >
-          {playerState.mode === 'boat'
-            ? `WASD · Drag · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · 1–${LOCATIONS.length} places · H`
-            : playerState.mode === 'climbing'
-            ? 'WASD climb · Space pull up · Shift quick-climb · Drag look · E board near boat'
-            : playerState.mode === 'land' || playerState.mode === 'wading'
-            ? 'WASD walk · Shift run · Space jump · steep rock auto-climbs · E board near boat'
-            : 'WASD swim · Space up · Ctrl dive · Shift sprint · Drag look · E board near boat'}
+          {`${pointerLocked ? 'L free cursor' : 'Click / L mouse look'} · ${
+            playerState.mode === 'boat'
+              ? `WASD · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · 1–${LOCATIONS.length} places · H`
+              : playerState.mode === 'climbing'
+              ? 'WASD climb · Space pull up · Shift quick-climb · E board near boat'
+              : playerState.mode === 'land' || playerState.mode === 'wading'
+              ? 'WASD walk · Shift run · Space jump · steep rock auto-climbs · E board near boat'
+              : 'WASD swim · Space up · Ctrl dive · Shift sprint · E board near boat'
+          }`}
         </div>
       </div>
 

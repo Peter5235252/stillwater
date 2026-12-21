@@ -119,6 +119,7 @@ export interface EngineCallbacks {
   onPlayerStateChanged: (state: PlayerHudState) => void;
   onExploreUpdate: (state: ExplorationHudState) => void;
   onDiscovery: (name: string, subtitle: string) => void;
+  onPointerLockChanged: (locked: boolean) => void;
   onError: (msg: string) => void;
 }
 
@@ -1803,6 +1804,10 @@ export class StillwaterEngine {
       case 'KeyH':
         this.cb.onHudToggle();
         break;
+      case 'KeyL':
+        e.preventDefault();
+        this.togglePointerLock();
+        break;
     }
   };
 
@@ -1847,25 +1852,75 @@ export class StillwaterEngine {
     }
   };
 
+  private isPointerLocked(): boolean {
+    return Boolean(this.renderer?.domElement && document.pointerLockElement === this.renderer.domElement);
+  }
+
+  private requestPointerLock(): void {
+    const dom = this.renderer?.domElement;
+    if (!dom || typeof dom.requestPointerLock !== 'function' || this.isPointerLocked()) return;
+    this.soundscape.unlock();
+    try {
+      const res = dom.requestPointerLock() as unknown as Promise<void> | void;
+      if (res && typeof (res as Promise<void>).catch === 'function') {
+        (res as Promise<void>).catch(() => {
+          // Browser denied pointer lock — drag-to-look fallback stays available
+        });
+      }
+    } catch {
+      // Ignore and fall back to drag look
+    }
+  }
+
+  private togglePointerLock(): void {
+    if (this.isPointerLocked()) {
+      document.exitPointerLock();
+    } else {
+      this.requestPointerLock();
+    }
+  }
+
+  private handlePointerLockChange = (): void => {
+    const locked = this.isPointerLocked();
+    this.dragging = false;
+    this.cb.onPointerLockChanged(locked);
+  };
+
+  private applyLookDelta(dx: number, dy: number): void {
+    if (dx === 0 && dy === 0) return;
+    if (this.player?.active) {
+      this.player.addLook(dx, dy);
+    } else if (this.boat) {
+      this.boat.addCameraOrbit(dx, dy);
+    }
+  }
+
   private handlePointerDown = (e: PointerEvent): void => {
     this.soundscape.unlock();
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    // Mouse click on the 3D view captures the cursor; touch devices keep drag-to-look
+    if (e.pointerType === 'mouse' && !this.isPointerLocked()) {
+      this.requestPointerLock();
+    }
     this.dragging = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (this.isPointerLocked()) {
+      // Clamp occasional huge pointer-lock jumps from the OS/browser
+      const dx = THREE.MathUtils.clamp(e.movementX || 0, -180, 180);
+      const dy = THREE.MathUtils.clamp(e.movementY || 0, -180, 180);
+      this.applyLookDelta(dx, dy);
+      return;
+    }
     if (!this.dragging) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    if (this.player?.active) {
-      this.player.addLook(dx, dy);
-    } else if (this.boat) {
-      this.boat.addCameraOrbit(dx, dy);
-    }
+    this.applyLookDelta(dx, dy);
   };
 
   private handlePointerUp = (): void => {
@@ -1891,6 +1946,7 @@ export class StillwaterEngine {
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
   }
 
   dispose(): void {
@@ -1905,6 +1961,10 @@ export class StillwaterEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    if (document.pointerLockElement && document.pointerLockElement === this.renderer?.domElement) {
+      document.exitPointerLock();
+    }
 
     if (this.renderer?.domElement) {
       this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
