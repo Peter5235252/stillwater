@@ -55,6 +55,33 @@ export function getAtmospherePreset(loc: LocationConfig): AtmospherePreset {
         rayStrength: 0.18,
         rayDensity: 0.76,
       };
+    case 'eaglehorn-peak':
+      return {
+        heightDensity: 0.0075,
+        heightFalloff: 0.125,
+        scatterStrength: 0.48,
+        scatterPower: 6.8,
+        rayStrength: 0.34,
+        rayDensity: 0.9,
+      };
+    case 'sunken-caldera':
+      return {
+        heightDensity: 0.011,
+        heightFalloff: 0.14,
+        scatterStrength: 0.58,
+        scatterPower: 5.8,
+        rayStrength: 0.3,
+        rayDensity: 0.86,
+      };
+    case 'redstone-gorge':
+      return {
+        heightDensity: 0.008,
+        heightFalloff: 0.12,
+        scatterStrength: 0.62,
+        scatterPower: 5.4,
+        rayStrength: 0.36,
+        rayDensity: 0.9,
+      };
     case 'frostpeak-basin':
       return {
         heightDensity: 0.0088,

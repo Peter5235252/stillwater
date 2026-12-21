@@ -37,6 +37,19 @@
   animation: toast-in 4.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.photo-flash {
+  animation: photo-flash 0.5s ease-out forwards;
+}
+
+@keyframes photo-flash {
+  0% {
+    opacity: 0.82;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 @keyframes toast-in {
   0% {
     opacity: 0;

@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints } from 'lucide-react';
 import { LOCATIONS, LocationId } from './locations';
 import { CameraMode } from './boat';
-import { PlayerHudState } from './main.ts';
+import { GameMode, PhotoHudState, PlayerHudState } from './main.ts';
+import { ObjectivesHudState } from './objectives';
 import {
   AntiAliasingMode,
   GraphicsPresetId,
@@ -49,8 +50,13 @@ export interface BoatUIProps {
   onTouchThrottle: (v: number) => void;
   onTouchSteer: (v: number) => void;
   exploration: ExplorationHudState;
-  discoveryToast: { name: string; subtitle: string; key: number } | null;
+  toast: { heading: string; name: string; subtitle: string; key: number } | null;
   pointerLocked: boolean;
+  gameMode: GameMode;
+  objectives: ObjectivesHudState;
+  onTrackObjective: (id: string) => void;
+  onChangeMode: () => void;
+  photoState: PhotoHudState;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -103,6 +109,9 @@ const LOCATION_BLURBS: Record<LocationId, string> = {
   'reed-slough': 'Low golden sun over endless reeds',
   'dusk-lagoon': 'Lotus pads and fireflies · violet dusk',
   'frostpeak-basin': 'Snowbound peaks · icy calm and drifting flurries',
+  'eaglehorn-peak': 'Alpine tarn beneath a climbable granite spire',
+  'sunken-caldera': 'Volcanic crater lake ringed by a misty rim',
+  'redstone-gorge': 'Red sandstone canyon · hidden mesa overlooks',
 };
 
 const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -232,8 +241,13 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   onTouchThrottle,
   onTouchSteer,
   exploration,
-  discoveryToast,
+  toast,
   pointerLocked,
+  gameMode,
+  objectives,
+  onTrackObjective,
+  onChangeMode,
+  photoState,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -264,7 +278,13 @@ export const BoatUI: React.FC<BoatUIProps> = ({
       {/* Top-Left: Whisper-quiet minimalist location selector (no pills, hairline active underline) */}
       <nav
         aria-label="Locations"
-        className="pointer-events-auto fixed left-6 top-5 flex items-center gap-5 max-w-[calc(100vw-3rem)] overflow-x-auto"
+        style={{
+          maxWidth:
+            gameMode === 'objective' && objectives.totalCount > 0
+              ? 'calc(100vw - 22rem)'
+              : 'calc(100vw - 3rem)',
+        }}
+        className="pointer-events-auto fixed left-6 top-5 flex items-center gap-5 overflow-x-auto pb-0.5"
       >
         {LOCATIONS.map((loc, index) => {
           const active = loc.id === activeLocation;
@@ -298,44 +318,159 @@ export const BoatUI: React.FC<BoatUIProps> = ({
         </div>
       )}
 
-      {/* Top-Right: understated exploration tracker & nearest landmark waypoint compass */}
-      {exploration.total > 0 && (
-        <div className="pointer-events-none fixed right-6 top-5 text-right hud-text-shadow">
-          <div className="text-[10px] uppercase tracking-[0.16em] text-[#e8e5de]/55">
-            Explored · {exploration.discovered}/{exploration.total}
+      {/* Top-Right: objective journal in Objective mode, landmark tracker in Exploration mode */}
+      {gameMode === 'objective' && objectives.totalCount > 0 ? (
+        <div className="pointer-events-auto fixed right-6 top-14 w-[300px] max-w-[calc(100vw-3rem)] border border-[#f2f0ec]/14 bg-[#101619]/62 px-3.5 py-3 backdrop-blur-[2px] hud-text-shadow">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.16em] text-[#e8e5de]/55">
+            <span>Expedition journal</span>
+            <span className="font-data">
+              {objectives.completedCount}/{objectives.totalCount}
+            </span>
           </div>
-          {exploration.nearestName && (
-            <div className="mt-1 flex items-center justify-end gap-1.5 text-[12px] tracking-[0.015em] text-[#f2f0ec]/82">
-              <span
-                className="inline-block text-[10px] leading-none text-[#d8e7dd]/85"
-                style={{ transform: `rotate(${exploration.nearestBearing}rad)` }}
-                aria-hidden="true"
-              >
-                ▲
-              </span>
-              <span>{exploration.nearestName}</span>
-              <span className="font-data text-[11px] text-[#e8e5de]/55">
-                {Math.round(exploration.nearestDist)} m
-              </span>
+          {objectives.trackedName && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px] text-[#f2f0ec]/88">
+              <span className="truncate">{objectives.trackedName}</span>
+              {objectives.trackedDist > 0 && (
+                <span className="flex shrink-0 items-center gap-1 font-data text-[11px] text-[#e8e5de]/60">
+                  <span
+                    className="inline-block text-[9px] leading-none"
+                    style={{ transform: `rotate(${objectives.trackedBearing}rad)` }}
+                    aria-hidden="true"
+                  >
+                    ▲
+                  </span>
+                  {Math.round(objectives.trackedDist)} m
+                </span>
+              )}
             </div>
           )}
+          {objectives.trackedProgressText && (
+            <div className="mt-0.5 text-[10.5px] text-[#e8e5de]/58">
+              {objectives.trackedProgressText}
+            </div>
+          )}
+          <div className="mt-2 max-h-[46vh] space-y-0.5 overflow-y-auto pr-1">
+            {objectives.objectives.map((o) => {
+              const active = o.id === objectives.trackedId;
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => onTrackObjective(o.id)}
+                  title={o.description}
+                  className={`flex w-full cursor-pointer items-start gap-2 px-1.5 py-1.5 text-left transition-colors ${
+                    active ? 'bg-[#f2f0ec]/[0.07]' : 'hover:bg-[#f2f0ec]/[0.04]'
+                  }`}
+                >
+                  <span
+                    className={`mt-[1px] flex h-3.5 w-3.5 shrink-0 items-center justify-center border text-[9px] ${
+                      o.completed
+                        ? 'border-[#c9e6d8]/70 text-[#c9e6d8]'
+                        : active
+                          ? 'border-[#f2f0ec]/65 text-transparent'
+                          : 'border-[#f2f0ec]/25 text-transparent'
+                    }`}
+                  >
+                    {o.completed ? '✓' : ''}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block truncate text-[11.5px] ${
+                        o.completed
+                          ? 'text-[#e8e5de]/48 line-through'
+                          : active
+                            ? 'text-[#f6f4ef]'
+                            : 'text-[#e8e5de]/78'
+                      }`}
+                    >
+                      {o.title}
+                    </span>
+                    <span
+                      className={`block truncate text-[10px] ${
+                        o.completed ? 'text-[#e8e5de]/34' : 'text-[#e8e5de]/46'
+                      }`}
+                    >
+                      {o.progressText}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        exploration.total > 0 && (
+          <div className="pointer-events-none fixed right-6 top-14 text-right hud-text-shadow">
+            <div className="text-[10px] uppercase tracking-[0.16em] text-[#e8e5de]/55">
+              Explored · {exploration.discovered}/{exploration.total}
+            </div>
+            {exploration.nearestName && (
+              <div className="mt-1 flex items-center justify-end gap-1.5 text-[12px] tracking-[0.015em] text-[#f2f0ec]/82">
+                <span
+                  className="inline-block text-[10px] leading-none text-[#d8e7dd]/85"
+                  style={{ transform: `rotate(${exploration.nearestBearing}rad)` }}
+                  aria-hidden="true"
+                >
+                  ▲
+                </span>
+                <span>{exploration.nearestName}</span>
+                <span className="font-data text-[11px] text-[#e8e5de]/55">
+                  {Math.round(exploration.nearestDist)} m
+                </span>
+              </div>
+            )}
+          </div>
+        )
+      )}
+
+      {/* Field camera viewfinder overlay */}
+      {photoState.zoomed && (
+        <div className="pointer-events-none fixed inset-0 z-20">
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_52%,rgba(2,6,8,0.55)_100%)]" />
+          <div className="absolute left-1/2 top-1/2 h-[54vh] w-[58vw] max-w-[900px] -translate-x-1/2 -translate-y-1/2">
+            <span className="absolute left-0 top-0 h-7 w-7 border-l border-t border-[#f2f0ec]/60" />
+            <span className="absolute right-0 top-0 h-7 w-7 border-r border-t border-[#f2f0ec]/60" />
+            <span className="absolute bottom-0 left-0 h-7 w-7 border-b border-l border-[#f2f0ec]/60" />
+            <span className="absolute bottom-0 right-0 h-7 w-7 border-b border-r border-[#f2f0ec]/60" />
+            <span className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#f2f0ec]/55" />
+            <span className="absolute left-1/2 top-1/2 h-[1px] w-6 -translate-x-1/2 bg-[#f2f0ec]/35" />
+            <span className="absolute left-1/2 top-1/2 h-6 w-[1px] -translate-y-1/2 bg-[#f2f0ec]/35" />
+          </div>
+          <div className="absolute left-1/2 top-[12%] -translate-x-1/2 text-center hud-text-shadow">
+            <div className="font-data text-[10px] tracking-[0.22em] text-[#f2f0ec]/70">
+              FIELD CAMERA · 4×
+            </div>
+            {photoState.framedName ? (
+              <div className="mt-2 inline-block border border-[#f2f0ec]/20 bg-[#0c1214]/60 px-4 py-1.5">
+                <div className="text-[13px] text-[#f6f4ef]">{photoState.framedName}</div>
+                <div className="text-[10px] text-[#e8e5de]/65">{photoState.framedNote}</div>
+              </div>
+            ) : (
+              <div className="mt-2 text-[10.5px] text-[#e8e5de]/55">
+                Center a creature in the frame · approach quietly
+              </div>
+            )}
+          </div>
+          <div className="absolute bottom-[12%] left-1/2 -translate-x-1/2 font-data text-[10.5px] tracking-[0.12em] text-[#f2f0ec]/75 hud-text-shadow">
+            Z close · F {photoState.framedName ? 'capture' : 'shutter'}
+          </div>
         </div>
       )}
 
-      {/* Landmark discovery toast */}
-      {discoveryToast && (
+      {/* Discovery / notice / photograph toast */}
+      {toast && (
         <div
-          key={discoveryToast.key}
+          key={toast.key}
           className="toast-in pointer-events-none fixed left-1/2 top-28 z-30 -translate-x-1/2 border border-[#f2f0ec]/18 bg-[#101619]/78 px-5 py-2.5 text-center backdrop-blur-sm"
         >
           <div className="text-[9.5px] uppercase tracking-[0.2em] text-[#e8e5de]/55">
-            Landmark discovered
+            {toast.heading}
           </div>
           <div className="mt-0.5 text-[14px] tracking-[0.03em] text-[#f6f4ef]">
-            {discoveryToast.name}
+            {toast.name}
           </div>
-          <div className="mt-0.5 text-[10.5px] tracking-[0.03em] text-[#e8e5de]/60">
-            {discoveryToast.subtitle}
+          <div className="mt-0.5 max-w-[380px] text-[10.5px] tracking-[0.03em] text-[#e8e5de]/60">
+            {toast.subtitle}
           </div>
         </div>
       )}
@@ -381,9 +516,9 @@ export const BoatUI: React.FC<BoatUIProps> = ({
             playerState.mode === 'boat'
               ? `WASD · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · 1–${LOCATIONS.length} places · H`
               : playerState.mode === 'climbing'
-              ? 'WASD climb · Space pull up · Shift quick-climb · E board near boat'
+              ? 'WASD climb · Space pull up · Shift quick-climb · Z camera · F photo · E board near boat'
               : playerState.mode === 'land' || playerState.mode === 'wading'
-              ? 'WASD walk · Shift run · Space jump · steep rock auto-climbs · E board near boat'
+              ? 'WASD walk · Shift run · Space jump · Z camera · F photo · B camp'
               : 'WASD swim · Space up · Ctrl dive · Shift sprint · E board near boat'
           }`}
         </div>
@@ -400,6 +535,19 @@ export const BoatUI: React.FC<BoatUIProps> = ({
       <div className="pointer-events-auto fixed bottom-5 right-6 flex flex-col items-end gap-2.5">
         {settingsOpen && (
           <div className="w-[18.5rem] max-h-[76vh] overflow-y-auto bg-[#101619]/92 border border-[#f2f0ec]/16 px-4 py-3 text-[12px] text-[#ebe8e1] shadow-sm">
+            {/* Current game mode */}
+            <div className="mb-2.5 flex items-center justify-between border-b border-[#f2f0ec]/12 pb-2 text-[11px]">
+              <span className="text-[#ebe8e1]/78">
+                Mode · {gameMode === 'objective' ? 'Objective' : 'Exploration'}
+              </span>
+              <button
+                type="button"
+                onClick={onChangeMode}
+                className="cursor-pointer text-[#ebe8e1]/62 underline underline-offset-4 hover:text-[#f6f4ef]"
+              >
+                Change
+              </button>
+            </div>
             {/* Quality Presets */}
             <div className="pb-2.5">
               <div className="flex items-center justify-between mb-2">

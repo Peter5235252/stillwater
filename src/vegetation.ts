@@ -1900,13 +1900,17 @@ export function createVegetationSystem(
     disposables.push(grassMat);
 
     const grassTarget =
-      loc.id === 'frostpeak-basin'
+      loc.id === 'frostpeak-basin' || loc.id === 'eaglehorn-peak'
         ? 0
-        : loc.biome === 'lake'
-          ? loc.id === 'dolomite-fjord'
-            ? 6200
-            : 5200
-          : 2800;
+        : loc.id === 'redstone-gorge'
+          ? 2300
+          : loc.id === 'sunken-caldera'
+            ? 1900
+            : loc.biome === 'lake'
+              ? loc.id === 'dolomite-fjord'
+                ? 6200
+                : 5200
+              : 2800;
     const grassMats: THREE.Matrix4[] = [];
     const grassCols: THREE.Color[] = [];
     let gAtt = 0;

@@ -52,6 +52,7 @@ import {
   LocationId,
   TerrainSampler,
   createTerrainSampler,
+  mulberry32,
 } from './locations';
 import { TextureLibrary, buildTextureLibrary } from './textures';
 import { SkySystem, createSkySystem } from './sky';
@@ -80,10 +81,31 @@ import {
   PlayerInput,
   PlayerMode,
   STEP_ASHORE_DISTANCE,
+  TrailheadInfo,
   createPlayerController,
   findShoreExit,
   findTrailhead,
 } from './player';
+import {
+  CAMP_COST,
+  ObjectiveDef,
+  ObjectivesHudState,
+  ResourceKind,
+  RESOURCE_LABEL,
+  createObjectives,
+  evaluateObjectives,
+  loadCompletedObjectives,
+  saveCompletedObjectives,
+} from './objectives';
+
+export type GameMode = 'exploration' | 'objective';
+
+export interface PhotoHudState {
+  zoomed: boolean;
+  framedName: string;
+  framedNote: string;
+  framedSpeciesId: string;
+}
 
 export interface PlayerHudState {
   mode: PlayerMode;
@@ -119,6 +141,10 @@ export interface EngineCallbacks {
   onPlayerStateChanged: (state: PlayerHudState) => void;
   onExploreUpdate: (state: ExplorationHudState) => void;
   onDiscovery: (name: string, subtitle: string) => void;
+  onNotice: (heading: string, title: string, subtitle: string) => void;
+  onObjectivesUpdate: (state: ObjectivesHudState) => void;
+  onPhotoState: (state: PhotoHudState) => void;
+  onPhotoCapture: (name: string, note: string) => void;
   onPointerLockChanged: (locked: boolean) => void;
   onError: (msg: string) => void;
 }
@@ -249,6 +275,34 @@ export class StillwaterEngine {
   private landmarks: Landmark[] = [];
   private exploredMap: Record<string, string[]> = loadExploredMap();
   private explorationEmitTimer = 0;
+
+  // Game modes, expedition objectives, field camera and campsite scavenging
+  private gameMode: GameMode = 'exploration';
+  private objectiveDefs: ObjectiveDef[] = [];
+  private objectiveCompletedMap: Record<string, string[]> = loadCompletedObjectives();
+  private capturedSpecies = new Set<string>();
+  private trackedObjectiveId = '';
+  private objectivesEmitTimer = 0;
+  private allObjectivesNotifiedLoc = '';
+  private fieldCameraZoomed = false;
+  private photoState: PhotoHudState = { zoomed: false, framedName: '', framedNote: '', framedSpeciesId: '' };
+  private photoStateTimer = 0;
+  private campSite: { x: number; y: number; z: number } | null = null;
+  private campGroup: THREE.Group | null = null;
+  private campResources: Array<{
+    kind: ResourceKind;
+    x: number;
+    y: number;
+    z: number;
+    mesh: THREE.Object3D;
+    collected: boolean;
+  }> = [];
+  private campCounts: Record<ResourceKind, number> = { wood: 0, stone: 0, tinder: 0 };
+  private campBuilt = false;
+  private campfireGroup: THREE.Group | null = null;
+  private campfireLight: THREE.PointLight | null = null;
+  private campfireFlame: THREE.Mesh | null = null;
+  private readonly _photoVec = new THREE.Vector3();
   private readonly _savedFogColor = new THREE.Color();
   private readonly _underFogColor = new THREE.Color();
 
@@ -846,9 +900,10 @@ export class StillwaterEngine {
 
     // 5. Place boat near a scenic trailhead and start on foot to explore (boat moored nearby to board anytime)
     this.player?.returnToBoat();
+    let trail: TrailheadInfo | null = null;
     if (this.boat) {
       this.boat.resetForLocation(loc);
-      const trail = findTrailhead(loc, this.sampler, this.obstacles, this.elapsedTime);
+      trail = findTrailhead(loc, this.sampler, this.obstacles, this.elapsedTime);
       if (trail) {
         this.boat.setAnchor(trail.boatX, trail.boatZ, trail.heading);
       }
@@ -866,6 +921,21 @@ export class StillwaterEngine {
         this.resetCameraFxHistory();
       }
     }
+
+    // 5b. Camp clearing, scavengeable resources and expedition objectives for this location
+    this.setupCamp(loc, trail);
+    const camp = this.campSite ?? { x: loc.spawnX, y: 1, z: loc.spawnZ };
+    this.objectiveDefs = createObjectives(loc, this.landmarks, camp.x, camp.y, camp.z);
+    this.trackedObjectiveId =
+      this.objectiveDefs.find(
+        (d) => !(this.objectiveCompletedMap[loc.id] ?? []).includes(d.id)
+      )?.id ?? this.objectiveDefs[0]?.id ?? '';
+    this.allObjectivesNotifiedLoc = '';
+    this.objectivesEmitTimer = 0;
+    this.fieldCameraZoomed = false;
+    this.photoState = { zoomed: false, framedName: '', framedNote: '', framedSpeciesId: '' };
+    this.cb.onPhotoState(this.photoState);
+    this.emitObjectivesState();
     this.emitPlayerState();
 
     this.applyGraphicsToScene();
@@ -956,6 +1026,7 @@ export class StillwaterEngine {
 
   private disposeLocationScene(): void {
     this.culling.clearScene();
+    this.disposeCampScene();
     if (this.weather) {
       this.scene.remove(this.weather.group);
       this.weather.dispose();
@@ -1081,6 +1152,483 @@ export class StillwaterEngine {
         this.soundscape.playFootstep(false, 0.75);
       }
       this.emitPlayerState();
+    }
+  }
+
+  setGameMode(mode: GameMode): void {
+    this.gameMode = mode;
+    if (this.campGroup) this.campGroup.visible = mode === 'objective' && !this.campBuilt;
+    if (mode === 'objective') {
+      this.objectivesEmitTimer = 0;
+      const state = this.evaluateObjectivesState(true);
+      this.cb.onObjectivesUpdate(state);
+    } else {
+      this.cb.onObjectivesUpdate(this.evaluateObjectivesState(false));
+    }
+  }
+
+  setTrackedObjective(id: string): void {
+    this.trackedObjectiveId = id;
+    this.cb.onObjectivesUpdate(this.evaluateObjectivesState(false));
+  }
+
+  toggleFieldCamera(): void {
+    if (!this.wildlife) return;
+    this.fieldCameraZoomed = !this.fieldCameraZoomed;
+    this.photoStateTimer = 0;
+    if (!this.fieldCameraZoomed) {
+      this.photoState = { zoomed: false, framedName: '', framedNote: '', framedSpeciesId: '' };
+      this.cb.onPhotoState(this.photoState);
+    } else {
+      this.updatePhotoState(1);
+    }
+  }
+
+  private setupCamp(loc: LocationConfig, trail: TrailheadInfo | null): void {
+    this.disposeCampScene();
+    this.capturedSpecies.clear();
+    this.campCounts = { wood: 0, stone: 0, tinder: 0 };
+    this.campBuilt = false;
+
+    const shoreLm = this.landmarks.find((l) => l.kind === 'shore');
+    const baseX = trail?.shoreX ?? shoreLm?.x ?? loc.spawnX;
+    const baseZ = trail?.shoreZ ?? shoreLm?.z ?? loc.spawnZ;
+    const baseY = this.sampler.heightAt(baseX, baseZ);
+    this.campSite = { x: baseX, y: baseY, z: baseZ };
+
+    const group = new THREE.Group();
+    group.name = 'camp_resources';
+    const rand = mulberry32(loc.seed + 7711);
+    const kinds: ResourceKind[] = ['wood', 'wood', 'wood', 'stone', 'stone', 'tinder'];
+    const woodMat = new THREE.MeshStandardNodeMaterial();
+    woodMat.color = new THREE.Color('#6b4a2f');
+    woodMat.roughness = 0.9;
+    const stoneMat = new THREE.MeshStandardNodeMaterial();
+    stoneMat.color = new THREE.Color('#7d7a74');
+    stoneMat.roughness = 0.88;
+    const tinderMat = new THREE.MeshStandardNodeMaterial();
+    tinderMat.color = new THREE.Color('#c8a45b');
+    tinderMat.roughness = 0.92;
+
+    for (const kind of kinds) {
+      let px = baseX + (rand() * 2 - 1) * 12;
+      let pz = baseZ + (rand() * 2 - 1) * 12;
+      let ph = 0;
+      for (let attempt = 0; attempt < 160; attempt++) {
+        const ang = rand() * Math.PI * 2;
+        const dist = 6.5 + rand() * 15.5;
+        const x = baseX + Math.cos(ang) * dist;
+        const z = baseZ + Math.sin(ang) * dist;
+        const h = this.sampler.heightAt(x, z);
+        if (h < 0.22 || h > (loc.biome === 'swamp' ? 2.8 : 9)) continue;
+        if (this.sampler.slopeAt(x, z) > 0.5) continue;
+        if (Math.hypot(x, z) > loc.maxDistanceFromOrigin + 28) continue;
+        let blocked = false;
+        for (const ob of this.obstacles) {
+          const ox = x - ob.x;
+          const oz = z - ob.z;
+          const rr = ob.radius + 0.9;
+          if (ox * ox + oz * oz < rr * rr) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+        px = x;
+        pz = z;
+        ph = h;
+        break;
+      }
+
+      const root = new THREE.Group();
+      if (kind === 'wood') {
+        const g1 = new THREE.CylinderGeometry(0.055, 0.075, 0.82, 6);
+        const g2 = new THREE.CylinderGeometry(0.045, 0.06, 0.62, 6);
+        const log1 = new THREE.Mesh(g1, woodMat);
+        log1.rotation.set(Math.PI * 0.5, 0, 0.25);
+        log1.position.y = 0.08;
+        log1.castShadow = true;
+        const log2 = new THREE.Mesh(g2, woodMat);
+        log2.rotation.set(Math.PI * 0.5, 0, -0.55);
+        log2.position.set(0.08, 0.12, 0.05);
+        log2.castShadow = true;
+        root.add(log1, log2);
+      } else if (kind === 'stone') {
+        const geo = new THREE.DodecahedronGeometry(0.2, 0);
+        const stone = new THREE.Mesh(geo, stoneMat);
+        stone.position.y = 0.14;
+        stone.scale.set(1.15, 0.72, 0.95);
+        stone.castShadow = true;
+        root.add(stone);
+      } else {
+        const g = new THREE.ConeGeometry(0.16, 0.34, 7);
+        const tinder = new THREE.Mesh(g, tinderMat);
+        tinder.position.y = 0.17;
+        tinder.castShadow = true;
+        root.add(tinder);
+        const g2 = new THREE.ConeGeometry(0.1, 0.24, 5);
+        const t2 = new THREE.Mesh(g2, tinderMat);
+        t2.position.set(0.13, 0.12, 0.06);
+        t2.rotation.z = 0.35;
+        root.add(t2);
+      }
+      root.position.set(px, ph + 0.03, pz);
+      root.rotation.y = rand() * Math.PI * 2;
+      group.add(root);
+      this.campResources.push({ kind, x: px, y: ph + 0.2, z: pz, mesh: root, collected: false });
+    }
+
+    group.visible = this.gameMode === 'objective';
+    this.scene.add(group);
+    this.campGroup = group;
+  }
+
+  private disposeCampScene(): void {
+    const disposeGroup = (g: THREE.Group | null) => {
+      if (!g) return;
+      this.scene?.remove(g);
+      g.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = (mesh as unknown as { material?: THREE.Material | THREE.Material[] }).material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      });
+    };
+    disposeGroup(this.campGroup);
+    disposeGroup(this.campfireGroup);
+    this.campGroup = null;
+    this.campfireGroup = null;
+    this.campfireLight = null;
+    this.campfireFlame = null;
+    this.campResources = [];
+    this.campSite = null;
+  }
+
+  private createCampfire(): void {
+    if (!this.campSite) return;
+    const g = new THREE.Group();
+    g.name = 'campfire';
+    const ground = this.sampler.heightAt(this.campSite.x, this.campSite.z);
+    g.position.set(this.campSite.x, ground, this.campSite.z);
+
+    const stoneMat = new THREE.MeshStandardNodeMaterial();
+    stoneMat.color = new THREE.Color('#5d5a54');
+    stoneMat.roughness = 0.92;
+    const ringGeo = new THREE.DodecahedronGeometry(0.11, 0);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const s = new THREE.Mesh(ringGeo, stoneMat);
+      s.position.set(Math.cos(a) * 0.48, 0.06, Math.sin(a) * 0.48);
+      s.scale.set(1.15, 0.7, 0.95);
+      s.rotation.y = a;
+      s.castShadow = true;
+      g.add(s);
+    }
+
+    const logMat = new THREE.MeshStandardNodeMaterial();
+    logMat.color = new THREE.Color('#4c3524');
+    logMat.roughness = 0.9;
+    const logGeo = new THREE.CylinderGeometry(0.055, 0.07, 0.72, 6);
+    for (let i = 0; i < 3; i++) {
+      const log = new THREE.Mesh(logGeo, logMat);
+      const a = (i / 3) * Math.PI * 2 + 0.4;
+      log.position.set(Math.cos(a) * 0.16, 0.16, Math.sin(a) * 0.16);
+      log.rotation.set(Math.PI * 0.38, a, 0.2);
+      g.add(log);
+    }
+
+    const flameMat = new THREE.MeshBasicNodeMaterial();
+    flameMat.color = new THREE.Color('#ffb347');
+    flameMat.transparent = true;
+    flameMat.opacity = 0.9;
+    flameMat.blending = THREE.AdditiveBlending;
+    flameMat.depthWrite = false;
+    const flameGeo = new THREE.ConeGeometry(0.22, 0.62, 8);
+    const flame = new THREE.Mesh(flameGeo, flameMat);
+    flame.position.y = 0.46;
+    g.add(flame);
+
+    const innerMat = new THREE.MeshBasicNodeMaterial();
+    innerMat.color = new THREE.Color('#fff0b8');
+    innerMat.transparent = true;
+    innerMat.opacity = 0.95;
+    innerMat.blending = THREE.AdditiveBlending;
+    innerMat.depthWrite = false;
+    const innerGeo = new THREE.ConeGeometry(0.11, 0.36, 7);
+    const inner = new THREE.Mesh(innerGeo, innerMat);
+    inner.position.y = 0.36;
+    g.add(inner);
+
+    const light = new THREE.PointLight(new THREE.Color('#ffb168'), 9, 22, 2);
+    light.position.set(0, 0.9, 0);
+    g.add(light);
+
+    this.campfireLight = light;
+    this.campfireFlame = flame;
+    this.campfireGroup = g;
+    this.scene.add(g);
+  }
+
+  private tryBuildCamp(): void {
+    if (this.gameMode !== 'objective' || !this.campSite || !this.player?.active) return;
+    const p = this.player.position;
+    const dist = Math.hypot(p.x - this.campSite.x, p.z - this.campSite.z);
+    if (dist > 10.0) {
+      this.cb.onNotice('Make camp', 'Camp clearing is elsewhere', 'Follow the camp waypoint back to the trailhead clearing.');
+      return;
+    }
+    if (this.campBuilt) {
+      this.player.restAtCamp();
+      this.cb.onNotice('Resting by the fire', 'Stamina and breath restored', 'Warm embers crackle in the quiet.');
+      return;
+    }
+    const missing =
+      this.campCounts.wood < CAMP_COST.wood ||
+      this.campCounts.stone < CAMP_COST.stone ||
+      this.campCounts.tinder < CAMP_COST.tinder;
+    if (missing) {
+      this.cb.onNotice(
+        'Make camp',
+        'Need more camp materials',
+        `Wood ${this.campCounts.wood}/${CAMP_COST.wood} · Stone ${this.campCounts.stone}/${CAMP_COST.stone} · Tinder ${this.campCounts.tinder}/${CAMP_COST.tinder}`
+      );
+      return;
+    }
+    this.campBuilt = true;
+    this.createCampfire();
+    this.player.restAtCamp();
+    if (this.campGroup) this.campGroup.visible = false;
+    this.cb.onNotice('Camp established', 'Fire lit at the trailhead', 'Stamina and breath restored. Press B again to rest.');
+    this.objectivesEmitTimer = 0;
+    this.updateObjectives(1);
+  }
+
+  private updateCamp(dt: number): void {
+    if (this.campGroup) {
+      this.campGroup.visible = this.gameMode === 'objective' && !this.campBuilt;
+    }
+    if (this.campfireLight && this.campfireFlame) {
+      const t = this.elapsedTime;
+      const flicker =
+        0.8 + 0.2 * Math.sin(t * 11.3) + 0.1 * Math.sin(t * 23.7 + 1.2) + 0.06 * Math.sin(t * 37.1);
+      this.campfireLight.intensity = 9.5 * flicker;
+      this.campfireFlame.scale.set(
+        0.92 + 0.1 * Math.sin(t * 13.1),
+        0.86 + 0.26 * flicker,
+        0.92 + 0.1 * Math.cos(t * 9.4)
+      );
+    }
+    if (this.gameMode !== 'objective' || !this.player?.active || this.campBuilt) return;
+    const p = this.player.position;
+    for (const res of this.campResources) {
+      if (res.collected) continue;
+      if (Math.hypot(p.x - res.x, p.z - res.z) < 2.3 && Math.abs(p.y - res.y) < 3.2) {
+        res.collected = true;
+        res.mesh.visible = false;
+        this.campCounts[res.kind] += 1;
+        this.cb.onNotice(
+          'Gathered',
+          `${RESOURCE_LABEL[res.kind]} (${this.campCounts[res.kind]}/${CAMP_COST[res.kind]})`,
+          'Scavenged for your camp.'
+        );
+        this.objectivesEmitTimer = 0;
+      }
+    }
+  }
+
+  private evaluateObjectivesState(allowComplete: boolean): ObjectivesHudState {
+    const locId = this.activeLoc.id;
+    const completedSet = new Set(this.objectiveCompletedMap[locId] ?? []);
+    const playerActive = Boolean(this.player?.active);
+    const viewerX = playerActive && this.player ? this.player.position.x : (this.boat?.position.x ?? 0);
+    const viewerY = playerActive && this.player ? this.player.position.y : 0;
+    const viewerZ = playerActive && this.player ? this.player.position.z : (this.boat?.position.z ?? 0);
+    const observables = this.wildlife?.getObservables() ?? [];
+    const discovered = new Set(this.exploredMap[locId] ?? []);
+
+    const evaluated = evaluateObjectives(locId, this.objectiveDefs, completedSet, {
+      capturedSpecies: this.capturedSpecies,
+      campBuilt: this.campBuilt,
+      resources: this.campCounts,
+      discoveredLandmarks: discovered,
+      totalLandmarks: this.landmarks.length,
+      playerActive,
+      viewerX,
+      viewerY,
+      viewerZ,
+      observables,
+    });
+
+    let anyNew = false;
+    if (allowComplete) {
+      for (const o of evaluated) {
+        if (o.justCompleted) {
+          completedSet.add(o.id);
+          anyNew = true;
+          this.cb.onNotice('Objective complete', o.title, 'Logged in your expedition journal.');
+        }
+      }
+      if (anyNew) {
+        this.objectiveCompletedMap[locId] = Array.from(completedSet);
+        saveCompletedObjectives(this.objectiveCompletedMap);
+      }
+    }
+
+    let tracked = evaluated.find((o) => o.id === this.trackedObjectiveId);
+    if (!tracked || tracked.completed) {
+      const nextIncomplete = evaluated.find((o) => !o.completed);
+      if (nextIncomplete) {
+        tracked = nextIncomplete;
+        this.trackedObjectiveId = nextIncomplete.id;
+      }
+    }
+
+    let dist = 0;
+    let bearing = 0;
+    if (tracked && tracked.targetX !== undefined && tracked.targetZ !== undefined) {
+      const dx = tracked.targetX - viewerX;
+      const dz = tracked.targetZ - viewerZ;
+      dist = Math.hypot(dx, dz);
+      const poiAngle = Math.atan2(dx, -dz);
+      this.camera.getWorldDirection(this._camFwdVec);
+      const fwdAngle = Math.atan2(this._camFwdVec.x, -this._camFwdVec.z);
+      bearing = Math.atan2(Math.sin(poiAngle - fwdAngle), Math.cos(poiAngle - fwdAngle));
+    }
+
+    const completedCount = evaluated.filter((o) => o.completed).length;
+    if (
+      allowComplete &&
+      evaluated.length > 0 &&
+      completedCount === evaluated.length &&
+      this.allObjectivesNotifiedLoc !== locId
+    ) {
+      this.allObjectivesNotifiedLoc = locId;
+      this.cb.onNotice(
+        'Expedition complete',
+        `${this.activeLoc.name} mastered`,
+        'Every objective in this area is complete.'
+      );
+    }
+
+    return {
+      objectives: evaluated.map(({ justCompleted: _jc, ...o }) => o),
+      trackedId: tracked?.id ?? '',
+      trackedName: tracked?.title ?? '',
+      trackedProgressText: tracked?.progressText ?? '',
+      trackedDist: dist,
+      trackedBearing: bearing,
+      completedCount,
+      totalCount: evaluated.length,
+    };
+  }
+
+  private emitObjectivesState(): void {
+    if (this.objectiveDefs.length === 0) return;
+    this.cb.onObjectivesUpdate(this.evaluateObjectivesState(false));
+  }
+
+  private updateObjectives(dt: number): void {
+    if (this.gameMode !== 'objective' || this.objectiveDefs.length === 0) return;
+    this.objectivesEmitTimer -= dt;
+    if (this.objectivesEmitTimer > 0) return;
+    this.objectivesEmitTimer = 0.22;
+    this.cb.onObjectivesUpdate(this.evaluateObjectivesState(true));
+  }
+
+  private findFramedWildlife(): {
+    speciesId: string;
+    name: string;
+    note: string;
+    x: number;
+    y: number;
+    z: number;
+  } | null {
+    if (!this.wildlife || !this.camera) return null;
+    const obs = this.wildlife.getObservables();
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    cam.getWorldDirection(this._camFwdVec);
+    const maxDist = this.fieldCameraZoomed ? 95 : 27;
+    const cone = this.fieldCameraZoomed ? 0.44 : 0.25;
+    const eye = cam.position;
+    let best: { speciesId: string; name: string; note: string; x: number; y: number; z: number } | null = null;
+    let bestScore = Infinity;
+    for (const ob of obs) {
+      const dx = ob.x - eye.x;
+      const dy = ob.y - eye.y;
+      const dz = ob.z - eye.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 0.8 || dist > maxDist) continue;
+      const fwdDot = dx * this._camFwdVec.x + dy * this._camFwdVec.y + dz * this._camFwdVec.z;
+      if (fwdDot < 1.2) continue;
+      this._photoVec.set(ob.x, ob.y, ob.z).project(cam);
+      if (this._photoVec.z > 1.0 || this._photoVec.z < -1.0) continue;
+      if (Math.abs(this._photoVec.x) > cone || Math.abs(this._photoVec.y) > cone) continue;
+      let blocked = false;
+      for (let s = 1; s <= 5; s++) {
+        const tt = s / 6;
+        const lx = eye.x + dx * tt;
+        const ly = eye.y + dy * tt;
+        const lz = eye.z + dz * tt;
+        if (this.sampler.heightAt(lx, lz) > ly + 0.35) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      const centerOff = Math.hypot(this._photoVec.x, this._photoVec.y);
+      const score = centerOff * 100 + dist * 0.02 - ob.radius * 0.8;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { speciesId: ob.speciesId, name: ob.name, note: ob.note, x: ob.x, y: ob.y, z: ob.z };
+      }
+    }
+    return best;
+  }
+
+  private updatePhotoState(dt: number): void {
+    this.photoStateTimer -= dt;
+    if (this.photoStateTimer > 0) return;
+    this.photoStateTimer = 0.12;
+    if (!this.fieldCameraZoomed) {
+      if (this.photoState.zoomed) {
+        this.photoState = { zoomed: false, framedName: '', framedNote: '', framedSpeciesId: '' };
+        this.cb.onPhotoState(this.photoState);
+      }
+      return;
+    }
+    const framed = this.findFramedWildlife();
+    const next: PhotoHudState = {
+      zoomed: true,
+      framedName: framed?.name ?? '',
+      framedNote: framed?.note ?? '',
+      framedSpeciesId: framed?.speciesId ?? '',
+    };
+    if (
+      next.framedName !== this.photoState.framedName ||
+      next.framedNote !== this.photoState.framedNote ||
+      next.framedSpeciesId !== this.photoState.framedSpeciesId ||
+      !this.photoState.zoomed
+    ) {
+      this.photoState = next;
+      this.cb.onPhotoState(next);
+    }
+  }
+
+  private capturePhoto(): void {
+    if (!this.wildlife) return;
+    const framed = this.findFramedWildlife();
+    if (!framed) {
+      this.cb.onNotice('Field camera', 'No wildlife framed', 'Center a creature in the viewfinder (Z to zoom) and press F.');
+      return;
+    }
+    this.cb.onPhotoCapture(framed.name, framed.note);
+    if (this.gameMode === 'objective' && !this.capturedSpecies.has(framed.speciesId)) {
+      this.capturedSpecies.add(framed.speciesId);
+      this.objectivesEmitTimer = 0;
+      this.updateObjectives(1);
     }
   }
 
@@ -1573,6 +2121,15 @@ export class StillwaterEngine {
       const focusZ = inPlayerMode && this.player ? this.player.position.z : this.boat.position.z;
       this.sky.updateShadowFocus(focusX, focusZ);
 
+      // Field camera zoom overrides the lens FOV while framing wildlife
+      if (this.fieldCameraZoomed) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 24, 9, dt);
+        this.camera.updateProjectionMatrix();
+      }
+      this.updateCamp(dt);
+      this.updateObjectives(dt);
+      this.updatePhotoState(dt);
+
       // Update dynamic weather transitions (Fog / Rain overcast, fog density, calm cinema grade, rain streaks & splashes)
       if (this.weather && !this.wireframeMode) {
         this.weather.update(dt, this.elapsedTime, this.camera, focusX, focusZ);
@@ -1669,7 +2226,10 @@ export class StillwaterEngine {
           focusX,
           focusZ,
           viewerHeading,
-          this.sky.sunDirection.y
+          this.sky.sunDirection.y,
+          focusX,
+          focusZ,
+          inPlayerMode
         );
       }
       const bedHeight = this.sampler.heightAt(focusX, focusZ);
@@ -1807,6 +2367,16 @@ export class StillwaterEngine {
       case 'KeyL':
         e.preventDefault();
         this.togglePointerLock();
+        break;
+      case 'KeyZ':
+        e.preventDefault();
+        this.toggleFieldCamera();
+        break;
+      case 'KeyF':
+        this.capturePhoto();
+        break;
+      case 'KeyB':
+        this.tryBuildCamp();
         break;
     }
   };

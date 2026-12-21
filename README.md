@@ -7,7 +7,11 @@ A photorealistic open-world exploration game across selectable alpine lakes, sno
 - **WebGPU renderer with automatic WebGL2 fallback**, ACES filmic tone mapping, and a custom TSL post-processing pipeline: bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, depth-aware camera motion blur, cinematic near/far depth of field, procedural lens dirt, lens flare with anamorphic streak, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, and film grain. High/Ultra enable the full camera FX stack; each effect has a toggle and strength slider in the Advanced settings panel.
 - **Physically based water**: Gerstner swell, planar reflections with wind-slick distortion, Beer-Lambert depth absorption, subsurface crest scattering, caustics, shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
 - **Procedural nature**: heightfield terrain with triplanar materials, forests, cypress knees, Spanish moss, reeds, lily pads, boulders, driftwood, wildlife, weather moods, and a fully procedural soundscape.
-- **Seven locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, Dusk Lotus Lagoon, and Frostpeak Snow Basin (snowbound peaks, icy water, drifting flurries).
+- **Ten locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, Dusk Lotus Lagoon, Frostpeak Snow Basin, **Eaglehorn Peak** (climbable granite spire), **Sunken Caldera** (volcanic crater lake), and **Redstone Gorge** (red sandstone canyon).
+- **Two game modes selected at the start**:
+  - **Exploration** — pure free-roam with landmark discovery and wildlife watching.
+  - **Objective** — an **Expedition Journal** with six objectives per environment: climb the summit, photograph local wildlife, chart the deep water, find the grove, chart every landmark, and **make camp** by scavenging 3 driftwood, 2 camp stones and 1 dry tinder around the trailhead, then pressing `B` at the camp clearing to build a flickering campfire (press `B` again to rest and restore stamina/breath).
+- **Field camera & wildlife**: zoom with `Z` for a 4× viewfinder, frame wildlife and press `F` to photograph it. Expanded wildlife includes **White-tailed Deer**, **Mountain Goats**, **Great Blue Herons**, **Great Egrets**, loons, mallards, hawks, dragonflies and fireflies; land animals graze and flee when approached.
 - **Open-world on-foot exploration**: every location starts at a scenic shoreline **trailhead on foot**, with the boat moored a few steps offshore ready to board. Walk along banks, through forests and up mountains; the HUD tracks **landmarks** (summit, deep basin, shoreline, grove) with a compass waypoint and discovery toasts saved between sessions.
 - **Mountain climbing & stamina**: hiking uphill slows with slope; steep rock faces automatically switch into a dedicated **Climbing** mode with hand-over-hand sway and pull-ups. Sprinting, fast swimming and climbing drain a stamina meter, which recovers while resting or walking.
 - **Go ashore & explore on foot**: near a bank the boat exit action becomes **Go ashore**; in open water it becomes **Swim** and slips you into the water at the surface. Walking into deep water starts swimming, and wading back into the shallows stands you back up.
@@ -41,6 +45,7 @@ bun run preview      # serve the production build on port 4173
 | Input | Boat | On foot / swimming |
 | --- | --- | --- |
 | `W A S D` / arrows | Throttle, reverse, steer | Walk / climb / swim |
+| `Z` / `F` / `B` | `Z` field camera zoom, `F` photograph framed wildlife | Same; `B` builds/rests at camp when in Objective mode |
 | Click canvas / `L` | Capture mouse for camera look (pointer lock); `L` releases/relocks the cursor | Same |
 | Mouse drag | Fallback camera look when cursor is free (also touch look) | Same |
 | `Space` | Brake | Jump on land / pull up while climbing / swim up underwater |

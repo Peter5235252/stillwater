@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { PlayerHudState, StillwaterEngine } from './main.ts';
+import { GameMode, PhotoHudState, PlayerHudState, StillwaterEngine } from './main.ts';
+import { ObjectivesHudState } from './objectives';
 import { LOCATIONS, LocationId } from './locations';
 import { CameraMode } from './boat';
 import { BoatUI } from './ui';
@@ -83,13 +84,51 @@ export default function App() {
     nearestKind: '',
     nearestBearing: 0,
   });
-  const [discoveryToast, setDiscoveryToast] = useState<{ name: string; subtitle: string; key: number } | null>(null);
+  const [gameMode, setGameMode] = useState<GameMode | null>(null);
+  const [toast, setToast] = useState<{ heading: string; name: string; subtitle: string; key: number } | null>(null);
+  const [objectives, setObjectives] = useState<ObjectivesHudState>({
+    objectives: [],
+    trackedId: '',
+    trackedName: '',
+    trackedProgressText: '',
+    trackedDist: 0,
+    trackedBearing: 0,
+    completedCount: 0,
+    totalCount: 0,
+  });
+  const [photoState, setPhotoState] = useState<PhotoHudState>({
+    zoomed: false,
+    framedName: '',
+    framedNote: '',
+    framedSpeciesId: '',
+  });
+  const [photoFlashKey, setPhotoFlashKey] = useState(0);
 
   useEffect(() => {
-    if (!discoveryToast) return;
-    const timer = window.setTimeout(() => setDiscoveryToast(null), 4300);
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4300);
     return () => window.clearTimeout(timer);
-  }, [discoveryToast]);
+  }, [toast]);
+
+  const beginMode = (mode: GameMode) => {
+    engineRef.current?.setGameMode(mode);
+    setGameMode(mode);
+  };
+
+  useEffect(() => {
+    if (gameMode !== null || !ready || error) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Digit1') {
+        engineRef.current?.setGameMode('exploration');
+        setGameMode('exploration');
+      } else if (e.code === 'Digit2') {
+        engineRef.current?.setGameMode('objective');
+        setGameMode('objective');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [gameMode, ready, error]);
 
   // Persist user preset and custom overrides locally
   useEffect(() => {
@@ -133,7 +172,16 @@ export default function App() {
         onWeatherChanged: (mode) => setWeatherMode(mode),
         onPlayerStateChanged: (state) => setPlayerState(state),
         onExploreUpdate: (state) => setExploration(state),
-        onDiscovery: (name, subtitle) => setDiscoveryToast({ name, subtitle, key: Date.now() }),
+        onDiscovery: (name, subtitle) =>
+          setToast({ heading: 'Landmark discovered', name, subtitle, key: Date.now() }),
+        onNotice: (heading, name, subtitle) =>
+          setToast({ heading, name, subtitle, key: Date.now() }),
+        onObjectivesUpdate: (state) => setObjectives(state),
+        onPhotoState: (state) => setPhotoState(state),
+        onPhotoCapture: (name, note) => {
+          setPhotoFlashKey(Date.now());
+          setToast({ heading: 'Field photograph', name, subtitle: note, key: Date.now() });
+        },
         onPointerLockChanged: (locked) => setPointerLocked(locked),
         onError: (msg) => setError(msg),
       },
@@ -204,6 +252,65 @@ export default function App() {
         </div>
       )}
 
+      {/* Start-of-game mode selection overlay */}
+      {ready && !error && gameMode === null && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#090e10]/86 px-6 backdrop-blur-md">
+          <div className="w-full max-w-2xl text-center">
+            <div className="text-[11px] uppercase tracking-[0.34em] text-[#e8e5de]/55">Stillwater</div>
+            <h1 className="mt-2 text-[26px] font-normal tracking-[0.03em] text-[#f6f4ef]">
+              Choose your journey
+            </h1>
+            <p className="mt-1.5 text-[12px] tracking-[0.02em] text-[#e8e5de]/60">
+              A quiet wilderness awaits — roam freely or take on an expedition journal.
+            </p>
+            <div className="mt-7 grid grid-cols-1 gap-4 text-left sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => beginMode('exploration')}
+                className="group cursor-pointer border border-[#f2f0ec]/16 bg-[#101619]/70 px-5 py-4 text-left transition-colors hover:border-[#f2f0ec]/45 hover:bg-[#151d20]/80"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-medium tracking-[0.03em] text-[#f6f4ef]">
+                    Exploration
+                  </span>
+                  <span className="font-data text-[10px] text-[#e8e5de]/45">1</span>
+                </div>
+                <p className="mt-2 text-[11.5px] leading-relaxed text-[#e8e5de]/62">
+                  Free-roam the wilderness. Hike, climb, swim and cruise at your own pace while
+                  discovering named landmarks and local wildlife.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => beginMode('objective')}
+                className="group cursor-pointer border border-[#f2f0ec]/16 bg-[#101619]/70 px-5 py-4 text-left transition-colors hover:border-[#f2f0ec]/45 hover:bg-[#151d20]/80"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-medium tracking-[0.03em] text-[#f6f4ef]">
+                    Objective
+                  </span>
+                  <span className="font-data text-[10px] text-[#e8e5de]/45">2</span>
+                </div>
+                <p className="mt-2 text-[11.5px] leading-relaxed text-[#e8e5de]/62">
+                  Take on the local expedition journal: scale the summit, photograph wildlife,
+                  chart deep waters, find hidden groves and scavenge to make camp.
+                </p>
+              </button>
+            </div>
+            <div className="mt-5 text-[10px] tracking-[0.06em] text-[#e8e5de]/38">
+              Press 1 or 2 · Click to capture the mouse after starting
+            </div>
+          </div>
+        </div>
+      )}
+
+      {photoFlashKey > 0 && (
+        <div
+          key={photoFlashKey}
+          className="photo-flash pointer-events-none fixed inset-0 z-40 bg-white"
+        />
+      )}
+
       {/* Error fallback (only shown if GPU initialization fails) */}
       {error && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d1214] px-6 text-center">
@@ -257,8 +364,16 @@ export default function App() {
           onTouchThrottle={(v) => engineRef.current?.setTouchThrottle(v)}
           onTouchSteer={(v) => engineRef.current?.setTouchSteer(v)}
           exploration={exploration}
-          discoveryToast={discoveryToast}
+          toast={toast}
           pointerLocked={pointerLocked}
+          gameMode={gameMode ?? 'exploration'}
+          objectives={objectives}
+          onTrackObjective={(id) => engineRef.current?.setTrackedObjective(id)}
+          onChangeMode={() => {
+            engineRef.current?.setGameMode('exploration');
+            setGameMode(null);
+          }}
+          photoState={photoState}
         />
       )}
     </div>

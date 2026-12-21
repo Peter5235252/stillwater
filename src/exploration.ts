@@ -71,6 +71,24 @@ const LANDMARK_NAMES: Record<
     shore: 'Iceline Shore',
     grove: 'Snowfir Grove',
   },
+  'eaglehorn-peak': {
+    summit: 'Eaglehorn Spire',
+    deep: 'Tarn Deep',
+    shore: 'Raptor Shore',
+    grove: 'Larch Shelf',
+  },
+  'sunken-caldera': {
+    summit: 'Caldera Rim',
+    deep: 'Crater Deep',
+    shore: 'Steam Shore',
+    grove: 'Basalt Pines',
+  },
+  'redstone-gorge': {
+    summit: 'Mesa Overlook',
+    deep: 'Canyon Narrows',
+    shore: 'Redstone Landing',
+    grove: 'Juniper Flat',
+  },
 };
 
 const KIND_SUBTITLE: Record<LandmarkKind, string> = {

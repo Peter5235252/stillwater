@@ -7,7 +7,10 @@ export type LocationId =
   | 'cypress-bayou'
   | 'reed-slough'
   | 'dusk-lagoon'
-  | 'frostpeak-basin';
+  | 'frostpeak-basin'
+  | 'eaglehorn-peak'
+  | 'sunken-caldera'
+  | 'redstone-gorge';
 
 export interface WaveComponent {
   /** Normalized horizontal direction */
@@ -905,6 +908,333 @@ export const LOCATIONS: LocationConfig[] = [
       isSwamp: false,
     },
   },
+  {
+    id: 'eaglehorn-peak',
+    shortName: 'Eaglehorn',
+    name: 'Eaglehorn Peak',
+    biome: 'lake',
+    seed: 5521,
+    worldSize: 500,
+    terrainSegments: 320,
+    spawnX: 0,
+    spawnZ: 34,
+    spawnHeading: -0.08,
+    minNavDepth: 0.9,
+    maxDistanceFromOrigin: 128,
+    water: {
+      shallowColor: '#4b8b94',
+      deepColor: '#0c2436',
+      absorption: [0.82, 0.28, 0.24],
+      scatterColor: '#2d7687',
+      foamColor: '#edf4f6',
+      roughness: 0.03,
+      reflectionStrength: 0.96,
+      reflectionDistortion: 0.014,
+      rippleScale: 0.88,
+      rippleStrength: 0.15,
+      rippleSpeed: 0.5,
+      shoreFoamWidth: 0.45,
+      causticStrength: 0.55,
+      waves: [
+        { dirX: 0.76, dirZ: 0.65, wavelength: 15.2, amplitude: 0.05, steepness: 0.18, speed: 1.0 },
+        { dirX: -0.45, dirZ: 0.89, wavelength: 9.8, amplitude: 0.033, steepness: 0.16, speed: 1.13 },
+        { dirX: 0.54, dirZ: -0.84, wavelength: 5.9, amplitude: 0.018, steepness: 0.13, speed: 1.3 },
+        { dirX: -0.87, dirZ: -0.49, wavelength: 3.5, amplitude: 0.01, steepness: 0.1, speed: 1.5 },
+      ],
+    },
+    sky: {
+      sunElevationDeg: 19.5,
+      sunAzimuthDeg: 286,
+      turbidity: 2.0,
+      overcast: 0.1,
+      zenithColor: '#22508d',
+      horizonColor: '#e2d2bc',
+      sunTint: '#ffe0b8',
+      cloudColor: '#fff4e6',
+      cloudShadowColor: '#8ea3bc',
+      cloudCoverage: 0.3,
+      cloudSoftness: 0.22,
+      cloudSpeed: 0.009,
+      fogColor: '#cbd3d9',
+      fogDensity: 0.0027,
+      ambientSkyColor: '#a6bfdc',
+      ambientGroundColor: '#6f6a60',
+      ambientIntensity: 0.95,
+      sunIntensity: 3.5,
+      exposure: 1.02,
+      bloomStrength: 0.13,
+      bloomThreshold: 1.55,
+      contrast: 1.07,
+      saturation: 1.03,
+    },
+    terrain: {
+      bedLow: '#2e3f43',
+      bedHigh: '#8d968f',
+      wetShore: '#43463f',
+      soil: '#6f6654',
+      moss: '#4a5c38',
+      rock: '#a9a89f',
+      scree: '#bcb6a9',
+      snow: '#f1f5f9',
+      snowElevation: 38.0,
+      triplanarScale: 0.068,
+      rockSlopeStart: 0.34,
+      rockSlopeEnd: 0.6,
+      wetBandHeight: 0.5,
+    },
+    vegetation: {
+      treeCount: 450,
+      spruceRatio: 0.58,
+      pineRatio: 0.34,
+      birchRatio: 0.08,
+      cypressRatio: 0,
+      willowRatio: 0,
+      kneeClusters: 0,
+      mossCurtainDensity: 0,
+      reedClusters: 60,
+      lilyPadClusters: 0,
+      duckweedPatches: 0,
+      boulderCount: 340,
+      logCount: 20,
+      windStrength: 0.58,
+      pollenCount: 150,
+      pollenColor: '#fff2de',
+      foliageTintA: '#2a442f',
+      foliageTintB: '#4c5c3a',
+      backlitColor: '#b3bd77',
+      backlitStrength: 0.42,
+      mistPlanes: 10,
+      mistColor: '#e2e9ee',
+      mistOpacity: 0.13,
+    },
+    audio: {
+      windFreq: 470,
+      windGain: 0.13,
+      waterLapGain: 0.13,
+      insectGain: 0.0,
+      insectFreq: 0,
+      birdIntervalSec: [5.5, 12],
+      isSwamp: false,
+    },
+  },
+  {
+    id: 'sunken-caldera',
+    shortName: 'Caldera',
+    name: 'Sunken Caldera',
+    biome: 'lake',
+    seed: 3137,
+    worldSize: 440,
+    terrainSegments: 320,
+    spawnX: 0,
+    spawnZ: 26,
+    spawnHeading: 0.05,
+    minNavDepth: 0.9,
+    maxDistanceFromOrigin: 120,
+    water: {
+      shallowColor: '#4a9a8a',
+      deepColor: '#0d2230',
+      absorption: [0.9, 0.3, 0.28],
+      scatterColor: '#2f8078',
+      foamColor: '#e8f2f0',
+      roughness: 0.032,
+      reflectionStrength: 0.95,
+      reflectionDistortion: 0.015,
+      rippleScale: 0.95,
+      rippleStrength: 0.14,
+      rippleSpeed: 0.48,
+      shoreFoamWidth: 0.36,
+      causticStrength: 0.62,
+      waves: [
+        { dirX: 0.81, dirZ: 0.59, wavelength: 14.5, amplitude: 0.04, steepness: 0.16, speed: 0.95 },
+        { dirX: -0.4, dirZ: 0.92, wavelength: 9.0, amplitude: 0.026, steepness: 0.14, speed: 1.08 },
+        { dirX: 0.5, dirZ: -0.87, wavelength: 5.6, amplitude: 0.015, steepness: 0.11, speed: 1.24 },
+        { dirX: -0.9, dirZ: -0.44, wavelength: 3.4, amplitude: 0.008, steepness: 0.09, speed: 1.4 },
+      ],
+    },
+    sky: {
+      sunElevationDeg: 20.5,
+      sunAzimuthDeg: 152,
+      turbidity: 3.1,
+      overcast: 0.16,
+      zenithColor: '#355980',
+      horizonColor: '#dbc4a6',
+      sunTint: '#ffdcb8',
+      cloudColor: '#f7ead9',
+      cloudShadowColor: '#8a94a4',
+      cloudCoverage: 0.36,
+      cloudSoftness: 0.27,
+      cloudSpeed: 0.006,
+      fogColor: '#c8c6b8',
+      fogDensity: 0.0042,
+      ambientSkyColor: '#a7b5c4',
+      ambientGroundColor: '#5a554c',
+      ambientIntensity: 0.96,
+      sunIntensity: 3.15,
+      exposure: 1.04,
+      bloomStrength: 0.12,
+      bloomThreshold: 1.5,
+      contrast: 1.07,
+      saturation: 1.02,
+    },
+    terrain: {
+      bedLow: '#232d2e',
+      bedHigh: '#6b6a60',
+      wetShore: '#35322d',
+      soil: '#4f463c',
+      moss: '#4a5636',
+      rock: '#5c5a5a',
+      scree: '#6e6862',
+      snow: '#e8edf2',
+      snowElevation: 46.0,
+      triplanarScale: 0.075,
+      rockSlopeStart: 0.38,
+      rockSlopeEnd: 0.64,
+      wetBandHeight: 0.55,
+    },
+    vegetation: {
+      treeCount: 380,
+      spruceRatio: 0.48,
+      pineRatio: 0.4,
+      birchRatio: 0.12,
+      cypressRatio: 0,
+      willowRatio: 0,
+      kneeClusters: 0,
+      mossCurtainDensity: 0,
+      reedClusters: 170,
+      lilyPadClusters: 22,
+      duckweedPatches: 0,
+      boulderCount: 320,
+      logCount: 32,
+      windStrength: 0.36,
+      pollenCount: 190,
+      pollenColor: '#ffe9c4',
+      foliageTintA: '#2b3a2a',
+      foliageTintB: '#4a5639',
+      backlitColor: '#9eab6e',
+      backlitStrength: 0.38,
+      mistPlanes: 16,
+      mistColor: '#d7ddd8',
+      mistOpacity: 0.19,
+    },
+    audio: {
+      windFreq: 320,
+      windGain: 0.085,
+      waterLapGain: 0.12,
+      insectGain: 0.02,
+      insectFreq: 3800,
+      birdIntervalSec: [6.5, 14],
+      isSwamp: false,
+    },
+  },
+  {
+    id: 'redstone-gorge',
+    shortName: 'Redstone',
+    name: 'Redstone Gorge',
+    biome: 'lake',
+    seed: 2741,
+    worldSize: 480,
+    terrainSegments: 320,
+    spawnX: 0,
+    spawnZ: 34,
+    spawnHeading: 0.0,
+    minNavDepth: 0.85,
+    maxDistanceFromOrigin: 118,
+    water: {
+      shallowColor: '#4c7a6b',
+      deepColor: '#142522',
+      absorption: [1.0, 0.45, 0.35],
+      scatterColor: '#3f6f5d',
+      foamColor: '#e6dcc8',
+      roughness: 0.036,
+      reflectionStrength: 0.93,
+      reflectionDistortion: 0.017,
+      rippleScale: 1.05,
+      rippleStrength: 0.16,
+      rippleSpeed: 0.55,
+      shoreFoamWidth: 0.32,
+      causticStrength: 0.48,
+      waves: [
+        { dirX: 0.74, dirZ: 0.67, wavelength: 12.8, amplitude: 0.04, steepness: 0.16, speed: 0.92 },
+        { dirX: -0.48, dirZ: 0.88, wavelength: 8.2, amplitude: 0.025, steepness: 0.13, speed: 1.05 },
+        { dirX: 0.42, dirZ: -0.91, wavelength: 5.1, amplitude: 0.014, steepness: 0.1, speed: 1.22 },
+        { dirX: -0.86, dirZ: -0.5, wavelength: 3.2, amplitude: 0.008, steepness: 0.08, speed: 1.38 },
+      ],
+    },
+    sky: {
+      sunElevationDeg: 25.5,
+      sunAzimuthDeg: 236,
+      turbidity: 3.3,
+      overcast: 0.08,
+      zenithColor: '#385b84',
+      horizonColor: '#e6c59a',
+      sunTint: '#ffd9a8',
+      cloudColor: '#fbe9cf',
+      cloudShadowColor: '#8f8f86',
+      cloudCoverage: 0.22,
+      cloudSoftness: 0.23,
+      cloudSpeed: 0.007,
+      fogColor: '#cdb99f',
+      fogDensity: 0.0034,
+      ambientSkyColor: '#a6b4c4',
+      ambientGroundColor: '#6a4a36',
+      ambientIntensity: 0.94,
+      sunIntensity: 3.25,
+      exposure: 1.04,
+      bloomStrength: 0.12,
+      bloomThreshold: 1.5,
+      contrast: 1.08,
+      saturation: 1.04,
+    },
+    terrain: {
+      bedLow: '#3a2a20',
+      bedHigh: '#9a7050',
+      wetShore: '#5a3a28',
+      soil: '#9a5a3a',
+      moss: '#6a5a34',
+      rock: '#b5653f',
+      scree: '#c07a52',
+      snow: '#e6d8c8',
+      snowElevation: 90.0,
+      triplanarScale: 0.072,
+      rockSlopeStart: 0.36,
+      rockSlopeEnd: 0.62,
+      wetBandHeight: 0.5,
+    },
+    vegetation: {
+      treeCount: 280,
+      spruceRatio: 0.1,
+      pineRatio: 0.5,
+      birchRatio: 0.4,
+      cypressRatio: 0,
+      willowRatio: 0,
+      kneeClusters: 0,
+      mossCurtainDensity: 0,
+      reedClusters: 140,
+      lilyPadClusters: 0,
+      duckweedPatches: 0,
+      boulderCount: 300,
+      logCount: 26,
+      windStrength: 0.38,
+      pollenCount: 170,
+      pollenColor: '#ffe3b8',
+      foliageTintA: '#34452a',
+      foliageTintB: '#5d6035',
+      backlitColor: '#c4b56b',
+      backlitStrength: 0.45,
+      mistPlanes: 8,
+      mistColor: '#e3c8a8',
+      mistOpacity: 0.12,
+    },
+    audio: {
+      windFreq: 380,
+      windGain: 0.1,
+      waterLapGain: 0.12,
+      insectGain: 0.02,
+      insectFreq: 3900,
+      birdIntervalSec: [5.5, 12],
+      isSwamp: false,
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1075,6 +1405,76 @@ export function createTerrainSampler(loc: LocationConfig): TerrainSampler {
       if (spawnDist < 18) {
         h = Math.min(h, -3.2 - (1 - spawnDist / 18) * 2.5);
       }
+      return h;
+    }
+
+    if (loc.id === 'eaglehorn-peak') {
+      // Dramatic alpine tarn beneath a dominant climbable spire and a secondary shoulder peak
+      const r = Math.hypot(x * 0.9, z * 0.85);
+      const ang = Math.atan2(z, x);
+      const warp =
+        fbm2D(x * 0.015, z * 0.015, s + 29, 4) * 20 +
+        Math.sin(ang * 3 + 0.7) * 8 +
+        Math.cos(ang * 5 - 1.3) * 5;
+      const effR = r + warp;
+      const lakeDepth = -11 * (1 - smoothstep(18, 80, effR));
+      const shoal = fbm2D(x * 0.045, z * 0.045, s + 41, 3) * 1.1;
+      const talus = Math.pow(smoothstep(60, 112, effR), 1.28) * 22;
+      const rim = ridged2D(x * 0.012, z * 0.012, s + 71, 5) * 34 * smoothstep(86, 170, effR);
+      const mountains = smoothstep(75, 185, effR) * ridged2D(x * 0.016, z * 0.016, s + 99, 4) * 20;
+      const spikeDist = Math.hypot(x + 18, z + 44);
+      const spire =
+        Math.pow(Math.max(0, 1 - spikeDist / 42), 1.4) * 52 +
+        Math.pow(Math.max(0, 1 - spikeDist / 20), 1.6) * 22;
+      const peak2Dist = Math.hypot(x - 44, z + 12);
+      const peak2 = Math.pow(Math.max(0, 1 - peak2Dist / 32), 1.5) * 30;
+      const micro = fbm2D(x * 0.075, z * 0.075, s + 157, 3) * 0.55;
+      let h = lakeDepth + talus + rim + mountains + spire + peak2 + micro;
+      if (effR > 45 && effR < 84) h += shoal * 0.45;
+      const spawnDist = Math.hypot(x - loc.spawnX, z - loc.spawnZ);
+      if (spawnDist < 22) h = Math.min(h, -5.2 - (1 - spawnDist / 22) * 3.8);
+      return h;
+    }
+
+    if (loc.id === 'sunken-caldera') {
+      // Volcanic crater lake ringed by a continuous climbable caldera rim
+      const r = Math.hypot(x * 0.95, z * 0.93);
+      const ang = Math.atan2(z, x);
+      const warp =
+        fbm2D(x * 0.018, z * 0.018, s + 31, 4) * 22 +
+        Math.sin(ang * 2 + 0.4) * 9 +
+        Math.cos(ang * 4 - 0.8) * 6;
+      const effR = r + warp;
+      const basin = -10.8 * (1 - smoothstep(20, 74, effR));
+      const shelf = smoothstep(30, 56, effR) * (1 - smoothstep(56, 76, effR)) * 1.0;
+      const innerWall = Math.pow(smoothstep(68, 108, effR), 1.15) * 30;
+      const rimNoise = ridged2D(x * 0.02, z * 0.02, s + 73, 4);
+      const rim = smoothstep(86, 135, effR) * (18 + rimNoise * 24);
+      const outer = smoothstep(112, 190, effR) * (fbm2D(x * 0.014, z * 0.014, s + 97, 4) * 0.5 + 0.5) * 22;
+      const micro = fbm2D(x * 0.075, z * 0.075, s + 153, 3) * 0.55;
+      let h = basin + shelf + innerWall + rim + outer + micro;
+      const spawnDist = Math.hypot(x - loc.spawnX, z - loc.spawnZ);
+      if (spawnDist < 20) h = Math.min(h, -5.0 - (1 - spawnDist / 20) * 3.4);
+      return h;
+    }
+
+    if (loc.id === 'redstone-gorge') {
+      // Winding canyon waterway below layered sandstone walls & mesa tops
+      const cx = Math.sin(z * 0.035 + 0.4) * 14 + Math.sin(z * 0.07 - 0.7) * 5;
+      const d = Math.abs(x - cx);
+      const widthNoise = fbm2D(x * 0.03, z * 0.03, s + 37, 3) * 5;
+      const effD = d + widthNoise;
+      const channel = -8.5 * (1 - smoothstep(12, 44, effD));
+      const shelf = smoothstep(20, 38, effD) * (1 - smoothstep(40, 52, effD)) * 1.2;
+      const walls =
+        Math.pow(smoothstep(36, 64, effD), 1.15) *
+        (26 + ridged2D(x * 0.03, z * 0.03, s + 61, 4) * 18);
+      const mesa = smoothstep(66, 92, effD) * (8 + fbm2D(x * 0.02, z * 0.02, s + 83, 3) * 4);
+      const endBanks = smoothstep(95, 150, Math.abs(z)) * 12;
+      const micro = fbm2D(x * 0.08, z * 0.08, s + 127, 3) * 0.4;
+      let h = channel + shelf + walls + mesa + endBanks + micro;
+      const spawnDist = Math.hypot(x - loc.spawnX, z - loc.spawnZ);
+      if (spawnDist < 18) h = Math.min(h, -4.2 - (1 - spawnDist / 18) * 2.4);
       return h;
     }
 

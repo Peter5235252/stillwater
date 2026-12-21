@@ -68,6 +68,7 @@ export interface PlayerController {
     boatPos: THREE.Vector3
   ) => void;
   returnToBoat: () => void;
+  restAtCamp: () => void;
   addLook: (dx: number, dy: number) => void;
   setTouchInput: (throttle: number, steer: number) => void;
   update: (
@@ -134,7 +135,8 @@ export function findShoreExit(
   angles = 24,
   step = 0.8,
   maxDepth = 0.72,
-  obstaclePad = 0.72
+  obstaclePad = 0.72,
+  maxSlope = 0.62
 ): ShoreExitInfo {
   let best: ShoreExitInfo | null = null;
   let bestScore = Infinity;
@@ -152,7 +154,7 @@ export function findShoreExit(
       const depth = wave - ground;
       // Allow dry bank and knee/waist-deep wading shelves right off the boat's beaching depth
       if (depth > maxDepth) continue;
-      if (sampler.slopeAt(x, z) > 0.62) continue;
+      if (sampler.slopeAt(x, z) > maxSlope) continue;
 
       let blocked = false;
       for (let i = 0; i < obstacles.length; i++) {
@@ -204,42 +206,16 @@ export function findTrailhead(
 ): TrailheadInfo | null {
   const origin = new THREE.Vector3(loc.spawnX, 0, loc.spawnZ);
   // Prefer dry land with breathing room from trees/rocks so the expedition starts on foot, not in the shallows
-  let shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.12, 1.1);
+  let shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.12, 1.1, 0.34);
   if (!shore.available) {
-    shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.3, 0.8);
+    shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.3, 0.85, 0.55);
+  }
+  if (!shore.available) {
+    shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.5, 0.8, 0.62);
   }
   if (!shore.available) return null;
-  // Start facing along the walkable shore / gently inland so the first steps lead into the landscape
-  // (with the lake and moored boat beside you) rather than straight into the water or a tree trunk.
-  const walkingYaw = (dx: number, dz: number): number => {
-    const ix = -dx;
-    const iz = -dz;
-    const tx = -dz;
-    const tz = dx;
-    const make = (sign: number): [number, number] => {
-      const fx = tx * sign * 0.88 + ix * 0.48;
-      const fz = tz * sign * 0.88 + iz * 0.48;
-      const l = Math.hypot(fx, fz) || 1;
-      return [fx / l, fz / l];
-    };
-    const scoreDir = (fx: number, fz: number): number => {
-      const px = shore.x + fx * 6.0;
-      const pz = shore.z + fz * 6.0;
-      const h = sampler.heightAt(px, pz);
-      const sl = sampler.slopeAt(px, pz);
-      // Prefer dry gentle land, avoiding a path that immediately drops into deep water or hits cliffs
-      let s = 0;
-      if (h < -0.25) s -= 6;
-      if (h < -0.6) s -= 10;
-      if (h > 7) s -= (h - 7) * 0.5;
-      s -= sl * 4;
-      return s;
-    };
-    const a = make(1);
-    const b = make(-1);
-    const best = scoreDir(a[0], a[1]) >= scoreDir(b[0], b[1]) ? a : b;
-    return Math.atan2(-best[0], -best[1]);
-  };
+  // Start facing across the water toward the moored boat and the scenic basin beyond
+  const walkingYaw = (dx: number, dz: number): number => Math.atan2(-dx, -dz);
 
   const tryAnchor = (dx: number, dz: number): TrailheadInfo | null => {
     for (let d = 4.4; d <= 12.5; d += 0.55) {
@@ -598,6 +574,11 @@ export function createPlayerController(): PlayerController {
     mode = depth > 0.14 ? 'wading' : 'land';
     eyePosition.set(x, groundY + EYE_HEIGHT_STANDING, z);
     distToBoat = Math.hypot(x - boatPos.x, z - boatPos.z);
+  };
+
+  const restAtCamp = () => {
+    stamina = 1;
+    breath = 1;
   };
 
   const returnToBoat = () => {
@@ -1288,6 +1269,7 @@ export function createPlayerController(): PlayerController {
     enterFromBoat,
     enterOnFoot,
     returnToBoat,
+    restAtCamp,
     addLook,
     setTouchInput,
     update,

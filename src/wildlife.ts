@@ -22,10 +22,21 @@ export interface WaterfowlCollisionResult {
   count: number;
 }
 
+export interface WildlifeObservable {
+  speciesId: string;
+  name: string;
+  note: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
 export interface WildlifeSystem {
   group: THREE.Group;
   setQualityTier: (tier: QualityTier) => void;
   setWeather: (mode: WeatherMode) => void;
+  getObservables: () => WildlifeObservable[];
   spawnSplash: (x: number, y: number, z: number, intensity?: number) => void;
   resolveWaterfowlCollision: (
     entityX: number,
@@ -43,13 +54,29 @@ export interface WildlifeSystem {
     boatX: number,
     boatZ: number,
     boatHeading: number,
-    sunElevation: number
+    sunElevation: number,
+    viewerX?: number,
+    viewerZ?: number,
+    viewerOnFoot?: boolean
   ) => void;
   dispose: () => void;
 }
 
+export const WILDLIFE_SPECIES: Record<string, { name: string; note: string }> = {
+  loon: { name: 'Common Loon', note: 'A black-hooded diver patrolling the still water.' },
+  duck: { name: 'Mallard', note: 'Dabbling ducks tipping for roots in the shallows.' },
+  egret: { name: 'Great Egret', note: 'A tall white wader stalking the reed edges.' },
+  hawk: { name: 'Red-tailed Hawk', note: 'Circling slow thermals above the ridge.' },
+  heron: { name: 'Great Blue Heron', note: 'A broad-winged heron gliding over the marsh.' },
+  dragonfly: { name: 'Darner Dragonfly', note: 'Iridescent jewel-wings darting near the bank.' },
+  firefly: { name: 'Firefly', note: 'Amber sparks drifting in the shaded understory.' },
+  deer: { name: 'White-tailed Deer', note: 'Shy woodland grazers — approach quietly and slowly.' },
+  goat: { name: 'Mountain Goat', note: 'Sure-footed climbers perched on the high rock.' },
+};
+
 interface WaterfowlAgent {
   root: THREE.Group;
+  speciesId: string;
   x: number;
   z: number;
   angle: number;
@@ -80,6 +107,24 @@ interface SoaringBirdAgent {
   flapActive: boolean;
   modeTimer: number;
   isHeron: boolean;
+  speciesId: string;
+}
+
+interface LandAnimalAgent {
+  root: THREE.Group;
+  head: THREE.Object3D | null;
+  speciesId: string;
+  kind: 'deer' | 'goat';
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  targetAngle: number;
+  speed: number;
+  timer: number;
+  fleeTimer: number;
+  grazePhase: number;
+  scale: number;
 }
 
 interface DragonflyAgent {
@@ -142,13 +187,14 @@ const TIER_WILDLIFE_SCALE: Record<
     dragonflies: number;
     waterfowl: number;
     soaring: number;
+    land: number;
     fishInterval: [number, number];
   }
 > = {
-  low: { fireflies: 82, dragonflies: 16, waterfowl: 7, soaring: 5, fishInterval: [6.2, 12] },
-  medium: { fireflies: 124, dragonflies: 22, waterfowl: 9, soaring: 7, fishInterval: [5.0, 10] },
-  high: { fireflies: 168, dragonflies: 32, waterfowl: 11, soaring: 8, fishInterval: [4.2, 8.8] },
-  ultra: { fireflies: 230, dragonflies: 42, waterfowl: 14, soaring: 11, fishInterval: [3.2, 7.2] },
+  low: { fireflies: 82, dragonflies: 16, waterfowl: 7, soaring: 5, land: 3, fishInterval: [6.2, 12] },
+  medium: { fireflies: 124, dragonflies: 22, waterfowl: 9, soaring: 7, land: 4, fishInterval: [5.0, 10] },
+  high: { fireflies: 168, dragonflies: 32, waterfowl: 11, soaring: 8, land: 6, fishInterval: [4.2, 8.8] },
+  ultra: { fireflies: 230, dragonflies: 42, waterfowl: 14, soaring: 11, land: 8, fishInterval: [3.2, 7.2] },
 };
 
 const MAX_RIPPLES = 72;
@@ -405,6 +451,178 @@ function buildDragonflyMesh(
   return { root, wings };
 }
 
+function buildDeerMesh(disposables: Array<{ dispose: () => void }>): {
+  root: THREE.Group;
+  head: THREE.Group;
+} {
+  const root = new THREE.Group();
+  const coat = new THREE.MeshStandardNodeMaterial();
+  coat.color = new THREE.Color('#7a5b3f');
+  coat.roughness = 0.94;
+  coat.metalness = 0.0;
+  const pale = new THREE.MeshStandardNodeMaterial();
+  pale.color = new THREE.Color('#cfb99b');
+  pale.roughness = 0.95;
+  const dark = new THREE.MeshStandardNodeMaterial();
+  dark.color = new THREE.Color('#2c2118');
+  dark.roughness = 0.9;
+  disposables.push(coat, pale, dark);
+
+  const bodyGeo = new THREE.SphereGeometry(0.36, 12, 9);
+  bodyGeo.scale(0.82, 0.82, 1.45);
+  const body = new THREE.Mesh(bodyGeo, coat);
+  body.position.set(0, 1.02, -0.1);
+  body.castShadow = true;
+  root.add(body);
+  disposables.push(bodyGeo);
+
+  const bellyGeo = new THREE.SphereGeometry(0.24, 10, 7);
+  bellyGeo.scale(0.8, 0.62, 1.25);
+  const belly = new THREE.Mesh(bellyGeo, pale);
+  belly.position.set(0, 0.84, -0.05);
+  root.add(belly);
+  disposables.push(bellyGeo);
+
+  const legGeo = new THREE.CylinderGeometry(0.042, 0.032, 0.62, 6);
+  for (const [lx, lz] of [
+    [-0.17, 0.34],
+    [0.17, 0.34],
+    [-0.17, -0.44],
+    [0.17, -0.44],
+  ] as const) {
+    const leg = new THREE.Mesh(legGeo, coat);
+    leg.position.set(lx, 0.42, lz);
+    leg.castShadow = true;
+    root.add(leg);
+  }
+  disposables.push(legGeo);
+
+  const tailGeo = new THREE.SphereGeometry(0.1, 8, 6);
+  tailGeo.scale(0.7, 1.0, 0.5);
+  const tail = new THREE.Mesh(tailGeo, pale);
+  tail.position.set(0, 1.1, -0.62);
+  root.add(tail);
+  disposables.push(tailGeo);
+
+  const head = new THREE.Group();
+  head.position.set(0, 1.32, 0.42);
+  root.add(head);
+
+  const neckGeo = new THREE.CylinderGeometry(0.085, 0.12, 0.5, 8);
+  const neck = new THREE.Mesh(neckGeo, coat);
+  neck.position.set(0, 0.14, 0.06);
+  neck.rotation.x = 0.42;
+  head.add(neck);
+  disposables.push(neckGeo);
+
+  const headGeo = new THREE.SphereGeometry(0.13, 10, 8);
+  headGeo.scale(0.82, 0.88, 1.25);
+  const headMesh = new THREE.Mesh(headGeo, coat);
+  headMesh.position.set(0, 0.39, 0.18);
+  head.add(headMesh);
+  disposables.push(headGeo);
+
+  const muzzleGeo = new THREE.SphereGeometry(0.068, 8, 6);
+  muzzleGeo.scale(0.85, 0.8, 1.25);
+  const muzzle = new THREE.Mesh(muzzleGeo, pale);
+  muzzle.position.set(0, 0.35, 0.34);
+  head.add(muzzle);
+  disposables.push(muzzleGeo);
+
+  const earGeo = new THREE.ConeGeometry(0.045, 0.17, 5);
+  earGeo.rotateZ(Math.PI * 0.5);
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, coat);
+    ear.position.set(side * 0.12, 0.48, 0.12);
+    ear.rotation.z = side * -0.5;
+    head.add(ear);
+  }
+  disposables.push(earGeo);
+
+  const antlerGeo = new THREE.CylinderGeometry(0.015, 0.02, 0.34, 5);
+  for (const side of [-1, 1]) {
+    const antler = new THREE.Mesh(antlerGeo, dark);
+    antler.position.set(side * 0.08, 0.58, 0.14);
+    antler.rotation.z = side * -0.42;
+    head.add(antler);
+    const tine = new THREE.Mesh(antlerGeo, dark);
+    tine.scale.set(0.75, 0.55, 0.75);
+    tine.position.set(side * 0.16, 0.68, 0.14);
+    tine.rotation.z = side * -0.12;
+    head.add(tine);
+  }
+  disposables.push(antlerGeo);
+
+  return { root, head };
+}
+
+function buildGoatMesh(disposables: Array<{ dispose: () => void }>): {
+  root: THREE.Group;
+  head: THREE.Group;
+} {
+  const root = new THREE.Group();
+  const fur = new THREE.MeshStandardNodeMaterial();
+  fur.color = new THREE.Color('#d3d0c6');
+  fur.roughness = 0.96;
+  const dark = new THREE.MeshStandardNodeMaterial();
+  dark.color = new THREE.Color('#3b3832');
+  dark.roughness = 0.82;
+  disposables.push(fur, dark);
+
+  const bodyGeo = new THREE.SphereGeometry(0.29, 11, 8);
+  bodyGeo.scale(0.82, 0.82, 1.35);
+  const body = new THREE.Mesh(bodyGeo, fur);
+  body.position.set(0, 0.74, -0.05);
+  body.castShadow = true;
+  root.add(body);
+  disposables.push(bodyGeo);
+
+  const legGeo = new THREE.CylinderGeometry(0.034, 0.028, 0.5, 6);
+  for (const [lx, lz] of [
+    [-0.14, 0.28],
+    [0.14, 0.28],
+    [-0.14, -0.34],
+    [0.14, -0.34],
+  ] as const) {
+    const leg = new THREE.Mesh(legGeo, dark);
+    leg.position.set(lx, 0.27, lz);
+    leg.castShadow = true;
+    root.add(leg);
+  }
+  disposables.push(legGeo);
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.98, 0.34);
+  root.add(head);
+
+  const neckGeo = new THREE.CylinderGeometry(0.065, 0.095, 0.34, 7);
+  const neck = new THREE.Mesh(neckGeo, fur);
+  neck.position.set(0, 0.1, 0.04);
+  neck.rotation.x = 0.4;
+  head.add(neck);
+  const headGeo = new THREE.SphereGeometry(0.105, 9, 7);
+  headGeo.scale(0.82, 0.9, 1.3);
+  const headMesh = new THREE.Mesh(headGeo, fur);
+  headMesh.position.set(0, 0.27, 0.14);
+  head.add(headMesh);
+  const beardGeo = new THREE.ConeGeometry(0.03, 0.14, 5);
+  const beard = new THREE.Mesh(beardGeo, fur);
+  beard.position.set(0, 0.18, 0.24);
+  beard.rotation.x = 0.55;
+  head.add(beard);
+  const hornGeo = new THREE.CylinderGeometry(0.012, 0.025, 0.26, 5);
+  for (const side of [-1, 1]) {
+    const horn = new THREE.Mesh(hornGeo, dark);
+    horn.position.set(side * 0.075, 0.46, 0.08);
+    horn.rotation.z = side * 0.55;
+    horn.rotation.x = -0.25;
+    head.add(horn);
+  }
+  disposables.push(neckGeo, headGeo, beardGeo, hornGeo);
+
+  return { root, head };
+}
+
 function buildFishMesh(disposables: Array<{ dispose: () => void }>): THREE.Group {
   const g = new THREE.Group();
   const mat = new THREE.MeshStandardNodeMaterial();
@@ -442,6 +660,7 @@ export function createWildlifeSystem(
 
   let tier: QualityTier = initialTier;
   let weather: WeatherMode = 'clear';
+  let lastElapsedTime = 0;
 
   // Helper: pick an open-water spot inside the basin
   const findWaterSpot = (minDepth: number, maxRange: number): { x: number; z: number } | null => {
@@ -569,6 +788,7 @@ export function createWildlifeSystem(
     group.add(root);
     waterfowl.push({
       root,
+      speciesId: isEgret ? 'egret' : isLoon ? 'loon' : 'duck',
       x: spot.x,
       z: spot.z,
       angle,
@@ -615,6 +835,66 @@ export function createWildlifeSystem(
       flapActive: rand() < 0.2,
       modeTimer: 5.5 + rand() * 7.5,
       isHeron,
+      speciesId: isHeron ? 'heron' : 'hawk',
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4b. Land Wildlife (White-tailed Deer in the woods, Mountain Goats on rock)
+  // ---------------------------------------------------------------------------
+  const landAnimals: LandAnimalAgent[] = [];
+  const isMountainLoc =
+    loc.id === 'frostpeak-basin' ||
+    loc.id === 'eaglehorn-peak' ||
+    loc.id === 'sunken-caldera' ||
+    loc.id === 'redstone-gorge';
+  const maxLand = TIER_WILDLIFE_SCALE.ultra.land;
+  for (let i = 0; i < maxLand; i++) {
+    const kind: 'deer' | 'goat' = isMountainLoc && i % 2 === 0 ? 'goat' : 'deer';
+    let px = loc.spawnX + 20;
+    let pz = loc.spawnZ + 20;
+    let py = 2;
+    let found = false;
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const range = loc.biome === 'swamp' ? 86 : 104;
+      const x = (rand() * 2 - 1) * range;
+      const z = (rand() * 2 - 1) * range;
+      if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < 10) continue;
+      const h = sampler.heightAt(x, z);
+      const sl = sampler.slopeAt(x, z);
+      if (kind === 'goat') {
+        if (h < 1.3 || h > 58 || sl > 1.0) continue;
+      } else {
+        if (h < 0.55 || h > 16 || sl > 0.36) continue;
+      }
+      px = x;
+      pz = z;
+      py = h;
+      found = true;
+      break;
+    }
+    if (!found) continue;
+    const built = kind === 'goat' ? buildGoatMesh(disposables) : buildDeerMesh(disposables);
+    const scale = kind === 'goat' ? 0.95 + rand() * 0.35 : 0.92 + rand() * 0.3;
+    built.root.scale.setScalar(scale);
+    built.root.position.set(px, py, pz);
+    built.root.rotation.y = rand() * Math.PI * 2;
+    group.add(built.root);
+    landAnimals.push({
+      root: built.root,
+      head: built.head,
+      speciesId: kind,
+      kind,
+      x: px,
+      y: py,
+      z: pz,
+      angle: rand() * Math.PI * 2,
+      targetAngle: 0,
+      speed: 0,
+      timer: rand() * 3.5,
+      fleeTimer: 0,
+      grazePhase: rand() * Math.PI * 2,
+      scale,
     });
   }
 
@@ -808,6 +1088,9 @@ export function createWildlifeSystem(
     for (let i = 0; i < soaringBirds.length; i++) {
       soaringBirds[i].root.visible = i < cfg.soaring;
     }
+    for (let i = 0; i < landAnimals.length; i++) {
+      landAnimals[i].root.visible = i < cfg.land;
+    }
   };
   applyTierCounts();
 
@@ -817,10 +1100,17 @@ export function createWildlifeSystem(
     boatX: number,
     boatZ: number,
     boatHeading: number,
-    sunElevation: number
+    sunElevation: number,
+    viewerXArg?: number,
+    viewerZArg?: number,
+    viewerOnFootArg?: boolean
   ) => {
     uTime.value = elapsedTime;
+    lastElapsedTime = elapsedTime;
     const cfg = TIER_WILDLIFE_SCALE[tier];
+    const viewerX = viewerXArg ?? boatX;
+    const viewerZ = viewerZArg ?? boatZ;
+    const viewerOnFoot = viewerOnFootArg ?? false;
 
     // Fireflies shine strongest in swamps, misty fog, or lower golden-hour sun; soften in heavy rain
     const lowSunBoost = THREE.MathUtils.clamp((0.46 - sunElevation) * 1.9, 0, 1);
@@ -973,6 +1263,62 @@ export function createWildlifeSystem(
       }
     }
 
+    // 4b. Animate Land Wildlife (deer graze & flee; goats pick along rocky slopes)
+    for (let i = 0; i < cfg.land; i++) {
+      const a = landAnimals[i];
+      if (!a) continue;
+      a.root.visible = true;
+      const viewerDist = Math.hypot(a.x - viewerX, a.z - viewerZ);
+      const scareRadius = a.kind === 'deer' ? 11.5 : 8.5;
+      if (a.fleeTimer <= 0 && viewerDist < scareRadius && (viewerOnFoot || viewerDist < 6.0)) {
+        a.fleeTimer = a.kind === 'deer' ? 2.6 : 2.2;
+        a.targetAngle = Math.atan2(a.x - viewerX, a.z - viewerZ);
+      }
+      a.fleeTimer = Math.max(0, a.fleeTimer - dt);
+      if (a.fleeTimer > 0) {
+        let diff = a.targetAngle - a.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        a.angle += diff * Math.min(1, dt * 5.0);
+        a.speed = a.kind === 'deer' ? 3.4 : 2.4;
+      } else {
+        a.timer -= dt;
+        if (a.timer <= 0) {
+          a.timer = 2.4 + Math.random() * 4.8;
+          a.targetAngle = a.angle + (Math.random() - 0.5) * 2.0;
+          a.speed = Math.random() < 0.42 ? 0 : 0.35 + Math.random() * 0.45;
+        }
+        let diff = a.targetAngle - a.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        a.angle += diff * Math.min(1, dt * 1.4);
+      }
+      const nx = a.x + Math.sin(a.angle) * a.speed * dt;
+      const nz = a.z + Math.cos(a.angle) * a.speed * dt;
+      const nh = sampler.heightAt(nx, nz);
+      const nsl = sampler.slopeAt(nx, nz);
+      const valid =
+        a.kind === 'goat'
+          ? nh > 0.9 && nh < 65 && nsl < 1.3
+          : nh > 0.42 && nh < 18 && nsl < 0.82;
+      if (valid) {
+        a.x = nx;
+        a.z = nz;
+        a.y = THREE.MathUtils.damp(a.y, nh, 9.0, dt);
+      } else {
+        a.targetAngle = a.angle + Math.PI * (0.6 + Math.random() * 0.4);
+        a.timer = 1.0 + Math.random() * 1.5;
+      }
+      a.root.position.set(a.x, a.y, a.z);
+      a.root.rotation.y = a.angle;
+      if (a.head) {
+        const grazing = a.fleeTimer <= 0 && a.speed < 0.15
+          ? Math.pow(Math.sin(elapsedTime * 0.75 + a.grazePhase) * 0.5 + 0.5, 2.0)
+          : 0;
+        a.head.rotation.x = grazing * 0.85 + Math.sin(elapsedTime * 1.8 + a.grazePhase) * 0.035;
+      }
+    }
+
     // 5. Periodic Synchronized Fish Rises
     fishTimer -= dt;
     if (fishTimer <= 0) {
@@ -1066,6 +1412,55 @@ export function createWildlifeSystem(
     if (dCount > 0) {
       dropletIM.instanceMatrix.needsUpdate = true;
     }
+  };
+
+  const getObservables = (): WildlifeObservable[] => {
+    const out: WildlifeObservable[] = [];
+    const cfg = TIER_WILDLIFE_SCALE[tier];
+    const push = (speciesId: string, x: number, y: number, z: number, radius: number) => {
+      const meta = WILDLIFE_SPECIES[speciesId];
+      if (!meta) return;
+      out.push({ speciesId, name: meta.name, note: meta.note, x, y, z, radius });
+    };
+
+    for (let i = 0; i < cfg.waterfowl; i++) {
+      const w = waterfowl[i];
+      if (!w.root.visible) continue;
+      const wy = sampleWaveHeight(w.x, w.z, lastElapsedTime, loc.water.waves);
+      push(w.speciesId, w.x, wy + 0.32, w.z, 0.62);
+    }
+    for (let i = 0; i < waterfowl.length; i++) {
+      waterfowl[i].root.visible = i < cfg.waterfowl;
+    }
+    for (let i = 0; i < cfg.soaring; i++) {
+      const b = soaringBirds[i];
+      if (!b.root.visible) continue;
+      push(b.speciesId, b.root.position.x, b.root.position.y, b.root.position.z, 1.25);
+    }
+    const dfCount = Math.min(cfg.dragonflies, 18);
+    for (let i = 0; i < dfCount; i++) {
+      const d = dragonflies[i];
+      if (!d.root.visible) continue;
+      push('dragonfly', d.x, d.y, d.z, 0.32);
+    }
+    const ffCount = Math.min(cfg.fireflies, 14);
+    for (let i = 0; i < ffCount; i++) {
+      const f = fireflyData[i];
+      const t = lastElapsedTime * f.speed + f.phase;
+      push(
+        'firefly',
+        f.bx + Math.sin(t * 0.83) * f.amp,
+        f.by + Math.sin(t * 1.31 + 1.2) * (f.amp * 0.38),
+        f.bz + Math.cos(t * 0.71 + 0.5) * f.amp,
+        0.22
+      );
+    }
+    for (let i = 0; i < cfg.land; i++) {
+      const a = landAnimals[i];
+      if (!a || !a.root.visible) continue;
+      push(a.speciesId, a.x, a.y + (a.kind === 'deer' ? 1.12 : 0.82) * a.scale, a.z, 0.85);
+    }
+    return out;
   };
 
   const spawnSplash = (x: number, y: number, z: number, intensity = 1.0) => {
@@ -1178,6 +1573,7 @@ export function createWildlifeSystem(
     group,
     setQualityTier,
     setWeather,
+    getObservables,
     spawnSplash,
     resolveWaterfowlCollision,
     update,

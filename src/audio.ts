@@ -206,6 +206,51 @@ export class SoundscapeEngine {
           echoWet: 0.42,
           shoreBaseGain: 0.038,
         };
+      case 'eaglehorn-peak':
+        return {
+          windLowFreq: 265,
+          windLowGain: 0.125,
+          windHighFreq: 1920,
+          windHighQ: 1.35,
+          windHighGain: 0.075,
+          cicadaFreq: 4100,
+          cicadaGain: 0.0,
+          cricketFreq: 5000,
+          cricketRate: 16,
+          cricketGain: 0.006,
+          echoWet: 0.42,
+          shoreBaseGain: 0.065,
+        };
+      case 'sunken-caldera':
+        return {
+          windLowFreq: 230,
+          windLowGain: 0.075,
+          windHighFreq: 1180,
+          windHighQ: 1.15,
+          windHighGain: 0.05,
+          cicadaFreq: 4050,
+          cicadaGain: 0.02,
+          cricketFreq: 5050,
+          cricketRate: 18,
+          cricketGain: 0.022,
+          echoWet: 0.4,
+          shoreBaseGain: 0.05,
+        };
+      case 'redstone-gorge':
+        return {
+          windLowFreq: 295,
+          windLowGain: 0.1,
+          windHighFreq: 1650,
+          windHighQ: 1.25,
+          windHighGain: 0.07,
+          cicadaFreq: 4250,
+          cicadaGain: 0.065,
+          cricketFreq: 5250,
+          cricketRate: 19,
+          cricketGain: 0.03,
+          echoWet: 0.36,
+          shoreBaseGain: 0.055,
+        };
       case 'frostpeak-basin':
         return {
           windLowFreq: 240,
@@ -1564,6 +1609,21 @@ export class SoundscapeEngine {
           else if (r < 0.8) this.playHermitThrush();
           else this.playWoodpeckerKnock();
           break;
+        case 'eaglehorn-peak':
+          if (r < 0.4) this.playDistantHawk();
+          else if (r < 0.72) this.playLoonWail(true);
+          else this.playWoodpeckerKnock();
+          break;
+        case 'sunken-caldera':
+          if (r < 0.48) this.playLoonWail(false);
+          else if (r < 0.78) this.playDistantHawk();
+          else this.playHermitThrush();
+          break;
+        case 'redstone-gorge':
+          if (r < 0.42) this.playDistantHawk();
+          else if (r < 0.74) this.playRedWingBlackbird();
+          else this.playHermitThrush();
+          break;
         case 'frostpeak-basin':
           if (r < 0.44) this.playLoonWail(true);
           else if (r < 0.76) this.playDistantHawk();
@@ -1605,6 +1665,18 @@ export class SoundscapeEngine {
         case 'misty-cove':
           if (r < 0.6) this.playHermitThrush();
           else this.playWoodpeckerKnock();
+          break;
+        case 'eaglehorn-peak':
+          if (r < 0.58) this.playChickadee();
+          else this.playDistantHawk();
+          break;
+        case 'sunken-caldera':
+          if (r < 0.5) this.playChickadee();
+          else this.playHermitThrush();
+          break;
+        case 'redstone-gorge':
+          if (r < 0.55) this.playChickadee();
+          else this.playKatydidBurst();
           break;
         case 'frostpeak-basin':
           if (r < 0.62) this.playChickadee();
