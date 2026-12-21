@@ -14,6 +14,7 @@ import {
 } from './graphics';
 import { CullingStats } from './culling';
 import { WeatherMode } from './weather';
+import { ExplorationHudState } from './exploration';
 
 const EMPTY_CULL_STATS: CullingStats = {
   total: 0,
@@ -50,6 +51,7 @@ export default function App() {
     distToBoatM: 0,
     submerged: false,
     breath: 1,
+    stamina: 1,
     shoreNearby: false,
   });
 
@@ -72,6 +74,21 @@ export default function App() {
 
   const [hudVisible, setHudVisible] = useState(true);
   const [fading, setFading] = useState(false);
+  const [exploration, setExploration] = useState<ExplorationHudState>({
+    discovered: 0,
+    total: 0,
+    nearestName: '',
+    nearestDist: 0,
+    nearestKind: '',
+    nearestBearing: 0,
+  });
+  const [discoveryToast, setDiscoveryToast] = useState<{ name: string; subtitle: string; key: number } | null>(null);
+
+  useEffect(() => {
+    if (!discoveryToast) return;
+    const timer = window.setTimeout(() => setDiscoveryToast(null), 4300);
+    return () => window.clearTimeout(timer);
+  }, [discoveryToast]);
 
   // Persist user preset and custom overrides locally
   useEffect(() => {
@@ -114,6 +131,8 @@ export default function App() {
         onAutopilotChanged: (enabled) => setAutopilot(enabled),
         onWeatherChanged: (mode) => setWeatherMode(mode),
         onPlayerStateChanged: (state) => setPlayerState(state),
+        onExploreUpdate: (state) => setExploration(state),
+        onDiscovery: (name, subtitle) => setDiscoveryToast({ name, subtitle, key: Date.now() }),
         onError: (msg) => setError(msg),
       },
       initial.preset,
@@ -235,6 +254,8 @@ export default function App() {
           hudVisible={hudVisible}
           onTouchThrottle={(v) => engineRef.current?.setTouchThrottle(v)}
           onTouchSteer={(v) => engineRef.current?.setTouchSteer(v)}
+          exploration={exploration}
+          discoveryToast={discoveryToast}
         />
       )}
     </div>

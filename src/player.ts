@@ -4,7 +4,7 @@ import { LocationConfig, TerrainSampler } from './locations';
 import { Obstacle } from './boat';
 import { sampleWaveHeight } from './water';
 
-export type PlayerMode = 'boat' | 'land' | 'wading' | 'swimming' | 'underwater';
+export type PlayerMode = 'boat' | 'land' | 'wading' | 'climbing' | 'swimming' | 'underwater';
 
 export interface PlayerInput {
   forward: boolean;
@@ -47,6 +47,7 @@ export interface PlayerController {
   readonly submergedFactor: number;
   readonly lensWetness: number;
   readonly breath: number;
+  readonly stamina: number;
   readonly distToBoat: number;
   readonly canBoardBoat: boolean;
   enterFromBoat: (
@@ -57,6 +58,15 @@ export interface PlayerController {
     loc: LocationConfig,
     elapsedTime: number
   ) => { splashed: boolean; waveY: number };
+  enterOnFoot: (
+    x: number,
+    z: number,
+    faceYaw: number,
+    sampler: TerrainSampler,
+    loc: LocationConfig,
+    elapsedTime: number,
+    boatPos: THREE.Vector3
+  ) => void;
   returnToBoat: () => void;
   addLook: (dx: number, dy: number) => void;
   setTouchInput: (throttle: number, steer: number) => void;
@@ -90,6 +100,7 @@ interface BubbleState {
 }
 
 const EYE_HEIGHT_STANDING = 1.66;
+const EYE_HEIGHT_CLIMBING = 1.32;
 const EYE_HEIGHT_SWIMMING = 0.24;
 const PLAYER_RADIUS = 0.42;
 const GRAVITY = 17.5;
@@ -97,7 +108,8 @@ const JUMP_SPEED_LAND = 6.2;
 const MAX_BUBBLES = 76;
 const MOTE_COUNT = 220;
 /** Maximum coastline distance at which E steps the player directly onto dry land/wading shore. */
-export const STEP_ASHORE_DISTANCE = 6.2;
+export const STEP_ASHORE_DISTANCE = 7.0;
+const BOARD_BOAT_DISTANCE = 7.2;
 
 export interface ShoreExitInfo {
   available: boolean;
@@ -120,7 +132,9 @@ export function findShoreExit(
   elapsedTime: number,
   maxDist = 16,
   angles = 24,
-  step = 0.8
+  step = 0.8,
+  maxDepth = 0.72,
+  obstaclePad = 0.72
 ): ShoreExitInfo {
   let best: ShoreExitInfo | null = null;
   let bestScore = Infinity;
@@ -137,7 +151,7 @@ export function findShoreExit(
       const wave = sampleWaveHeight(x, z, elapsedTime, loc.water.waves);
       const depth = wave - ground;
       // Allow dry bank and knee/waist-deep wading shelves right off the boat's beaching depth
-      if (depth > 0.72) continue;
+      if (depth > maxDepth) continue;
       if (sampler.slopeAt(x, z) > 0.62) continue;
 
       let blocked = false;
@@ -145,7 +159,7 @@ export function findShoreExit(
         const ob = obstacles[i];
         const dx = x - ob.x;
         const dz = z - ob.z;
-        const r = ob.radius + 0.72;
+        const r = ob.radius + obstaclePad;
         if (dx * dx + dz * dz < r * r) {
           blocked = true;
           break;
@@ -165,6 +179,133 @@ export function findShoreExit(
   }
 
   return best ?? { available: false, x: boatPos.x, z: boatPos.z, y: 0, dist: Infinity, wading: false };
+}
+
+export interface TrailheadInfo {
+  shoreX: number;
+  shoreZ: number;
+  shoreY: number;
+  yaw: number;
+  boatX: number;
+  boatZ: number;
+  heading: number;
+}
+
+/**
+ * Finds a walkable shoreline trailhead near the location's scenic spawn and a navigable
+ * boat anchorage a few metres offshore, letting every location start as an on-foot expedition
+ * with the boat moored within boarding distance.
+ */
+export function findTrailhead(
+  loc: LocationConfig,
+  sampler: TerrainSampler,
+  obstacles: Obstacle[],
+  elapsedTime: number
+): TrailheadInfo | null {
+  const origin = new THREE.Vector3(loc.spawnX, 0, loc.spawnZ);
+  // Prefer dry land with breathing room from trees/rocks so the expedition starts on foot, not in the shallows
+  let shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.12, 1.1);
+  if (!shore.available) {
+    shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.3, 0.8);
+  }
+  if (!shore.available) return null;
+  // Start facing along the walkable shore / gently inland so the first steps lead into the landscape
+  // (with the lake and moored boat beside you) rather than straight into the water or a tree trunk.
+  const walkingYaw = (dx: number, dz: number): number => {
+    const ix = -dx;
+    const iz = -dz;
+    const tx = -dz;
+    const tz = dx;
+    const make = (sign: number): [number, number] => {
+      const fx = tx * sign * 0.88 + ix * 0.48;
+      const fz = tz * sign * 0.88 + iz * 0.48;
+      const l = Math.hypot(fx, fz) || 1;
+      return [fx / l, fz / l];
+    };
+    const scoreDir = (fx: number, fz: number): number => {
+      const px = shore.x + fx * 6.0;
+      const pz = shore.z + fz * 6.0;
+      const h = sampler.heightAt(px, pz);
+      const sl = sampler.slopeAt(px, pz);
+      // Prefer dry gentle land, avoiding a path that immediately drops into deep water or hits cliffs
+      let s = 0;
+      if (h < -0.25) s -= 6;
+      if (h < -0.6) s -= 10;
+      if (h > 7) s -= (h - 7) * 0.5;
+      s -= sl * 4;
+      return s;
+    };
+    const a = make(1);
+    const b = make(-1);
+    const best = scoreDir(a[0], a[1]) >= scoreDir(b[0], b[1]) ? a : b;
+    return Math.atan2(-best[0], -best[1]);
+  };
+
+  const tryAnchor = (dx: number, dz: number): TrailheadInfo | null => {
+    for (let d = 4.4; d <= 12.5; d += 0.55) {
+      const x = shore.x + dx * d;
+      const z = shore.z + dz * d;
+      const ground = sampler.heightAt(x, z);
+      const wave = sampleWaveHeight(x, z, elapsedTime, loc.water.waves);
+      const depth = wave - ground;
+      if (depth < 1.0 || depth > 6.5) continue;
+
+      // Boat points waterward (away from the trailhead)
+      const heading = Math.atan2(-dx, -dz);
+      const hx = -Math.sin(heading);
+      const hz = -Math.cos(heading);
+      for (const off of [-2.15, 0, 2.15]) {
+        const px = x + hx * off;
+        const pz = z + hz * off;
+        const ph = sampler.heightAt(px, pz);
+        const pw = sampleWaveHeight(px, pz, elapsedTime, loc.water.waves);
+        if (pw - ph < 0.86) continue;
+      }
+      const bowH = sampler.heightAt(x + hx * 2.15, z + hz * 2.15);
+      const bowW = sampleWaveHeight(x + hx * 2.15, z + hz * 2.15, elapsedTime, loc.water.waves);
+      const sternH = sampler.heightAt(x - hx * 2.15, z - hz * 2.15);
+      const sternW = sampleWaveHeight(x - hx * 2.15, z - hz * 2.15, elapsedTime, loc.water.waves);
+      if (bowW - bowH < 0.86 || sternW - sternH < 0.86) continue;
+
+      let blocked = false;
+      for (let i = 0; i < obstacles.length; i++) {
+        const ob = obstacles[i];
+        const ox = x - ob.x;
+        const oz = z - ob.z;
+        const r = ob.radius + 2.2;
+        if (ox * ox + oz * oz < r * r) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      return {
+        shoreX: shore.x,
+        shoreZ: shore.z,
+        shoreY: shore.y,
+        yaw: walkingYaw(dx, dz),
+        boatX: x,
+        boatZ: z,
+        heading,
+      };
+    }
+    return null;
+  };
+
+  // Prefer heading toward original open-water spawn, then try all directions around the shore
+  const sdx = origin.x - shore.x;
+  const sdz = origin.z - shore.z;
+  const sl = Math.hypot(sdx, sdz);
+  if (sl > 0.5) {
+    const res = tryAnchor(sdx / sl, sdz / sl);
+    if (res) return res;
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.3;
+    const res = tryAnchor(Math.cos(a), Math.sin(a));
+    if (res) return res;
+  }
+  return null;
 }
 
 const _dummy = new THREE.Object3D();
@@ -298,6 +439,7 @@ export function createPlayerController(): PlayerController {
   let touchThrottle = 0;
   let touchSteer = 0;
   let breath = 1;
+  let stamina = 1;
 
   const isPositionClear = (
     x: number,
@@ -385,6 +527,7 @@ export function createPlayerController(): PlayerController {
     stepAcc = 0;
     strokeAcc = 0;
     breath = 1;
+    stamina = 1;
     wasSubmerged = false;
     submergedFactor = 0;
     landingSquash = 0;
@@ -424,6 +567,39 @@ export function createPlayerController(): PlayerController {
     return { splashed: !steppingAshore && waterDepth > 0.22, waveY };
   };
 
+  const enterOnFoot: PlayerController['enterOnFoot'] = (
+    x,
+    z,
+    faceYaw,
+    sampler,
+    loc,
+    elapsedTime,
+    boatPos
+  ) => {
+    active = true;
+    const groundY = sampler.heightAt(x, z);
+    const waveY = sampleWaveHeight(x, z, elapsedTime, loc.water.waves);
+    const depth = Math.max(0, waveY - groundY);
+    yaw = faceYaw;
+    pitch = -0.03;
+    bobPhase = 0;
+    stepAcc = 0;
+    strokeAcc = 0;
+    breath = 1;
+    stamina = 1;
+    wasSubmerged = false;
+    submergedFactor = 0;
+    landingSquash = 0;
+    jumpCooldown = 0;
+    lensWetness = 0;
+    position.set(x, groundY, z);
+    velocity.set(0, 0, 0);
+    grounded = true;
+    mode = depth > 0.14 ? 'wading' : 'land';
+    eyePosition.set(x, groundY + EYE_HEIGHT_STANDING, z);
+    distToBoat = Math.hypot(x - boatPos.x, z - boatPos.z);
+  };
+
   const returnToBoat = () => {
     active = false;
     mode = 'boat';
@@ -434,6 +610,7 @@ export function createPlayerController(): PlayerController {
     underwaterDepth = 0;
     lensWetness = 0;
     breath = 1;
+    stamina = 1;
     moteIM.visible = false;
     bubbleIM.count = 0;
   };
@@ -493,11 +670,34 @@ export function createPlayerController(): PlayerController {
     const moveStrafeInput = (input.right ? 1 : 0) - (input.left ? 1 : 0) + (Math.abs(touchSteer) > 0.05 ? touchSteer : 0);
     const hasMove = Math.abs(moveFwdInput) > 0.04 || Math.abs(moveStrafeInput) > 0.04;
 
-    // Determine player movement mode with coherent land ↔ wade ↔ surface-swim ↔ dive transitions
+    // Horizontal camera-basis directions
+    _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+
+    let moveX = _fwd.x * moveFwdInput + _right.x * moveStrafeInput;
+    let moveZ = _fwd.z * moveFwdInput + _right.z * moveStrafeInput;
+    const mLen = Math.hypot(moveX, moveZ);
+    if (mLen > 1) {
+      moveX /= mLen;
+      moveZ /= mLen;
+    }
+
+    // Terrain steepness directly ahead along the current movement direction (for hiking slowdown & climbing)
+    let probeSlopeAhead = 0;
+    if (mLen > 0.05) {
+      const pnx = moveX / mLen;
+      const pnz = moveZ / mLen;
+      const probeH = sampler.heightAt(position.x + pnx * 0.75, position.z + pnz * 0.75);
+      probeSlopeAhead = (probeH - supportY) / 0.75;
+    }
+    const slopeAtFeet = sampler.slopeAt(position.x, position.z);
+
+    // Determine player movement mode with coherent land ↔ climb ↔ wade ↔ surface-swim ↔ dive transitions
     const prevMode = mode;
     const overHeadDepth = waterDepthAtPos > 1.05;
-    const wasGroundMode = prevMode === 'land' || prevMode === 'wading';
+    const wasGroundMode = prevMode === 'land' || prevMode === 'wading' || prevMode === 'climbing';
     const isDivingIntent = input.dive || pitch < -0.38 || velocity.y < -0.65;
+    const onDryGround = waterDepthAtPos < 0.14;
 
     if (prevMode === 'underwater') {
       // Surface once the eyes break the waterline (exhausted breath forces an ascent in the physics below)
@@ -517,10 +717,28 @@ export function createPlayerController(): PlayerController {
       } else {
         mode = 'swimming';
       }
+    } else if (prevMode === 'climbing') {
+      // Stay on the rock face while it remains steep; step onto flat ground or stamina exhausted releases the climb
+      if (stamina <= 0.002 || slopeAtFeet < 0.16 || !onDryGround) {
+        mode = waterDepthAtPos > 0.14 ? 'wading' : 'land';
+      } else {
+        mode = 'climbing';
+      }
     } else {
       // On foot / wading: stepping into over-head-deep water starts swimming at the surface
       if (overHeadDepth) {
         mode = 'swimming';
+      } else if (
+        grounded &&
+        onDryGround &&
+        hasMove &&
+        moveFwdInput > 0.08 &&
+        probeSlopeAhead > 0.95 &&
+        probeSlopeAhead < 3.6 &&
+        stamina > 0.03
+      ) {
+        // Steep rock ahead → switch into rock-climbing mode automatically
+        mode = 'climbing';
       } else if (waterDepthAtPos > 0.14 && position.y <= waveY + 0.18) {
         mode = 'wading';
       } else {
@@ -542,21 +760,9 @@ export function createPlayerController(): PlayerController {
 
     // Breath-hold meter: drains underwater (faster when sprinting), recovers quickly when breathing air
     if (mode === 'underwater') {
-      breath = Math.max(0, breath - clampedDt / (input.sprint ? 20 : 30));
+      breath = Math.max(0, breath - clampedDt / (input.sprint && stamina > 0.03 ? 20 : 30));
     } else {
       breath = Math.min(1, breath + clampedDt / 2.2);
-    }
-
-    // Horizontal camera-basis directions
-    _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-    _right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-
-    let moveX = _fwd.x * moveFwdInput + _right.x * moveStrafeInput;
-    let moveZ = _fwd.z * moveFwdInput + _right.z * moveStrafeInput;
-    const mLen = Math.hypot(moveX, moveZ);
-    if (mLen > 1) {
-      moveX /= mLen;
-      moveZ /= mLen;
     }
 
     // -------------------------------------------------------------------------
@@ -564,7 +770,15 @@ export function createPlayerController(): PlayerController {
     // -------------------------------------------------------------------------
     if (mode === 'land' || mode === 'wading') {
       const wadingSlow = mode === 'wading' ? THREE.MathUtils.lerp(1.0, 0.56, Math.min(1, waterDepthAtPos / 0.88)) : 1.0;
-      const targetSpd = (input.sprint ? 5.9 : 3.55) * wadingSlow;
+      // Uphill hiking slows you down realistically; sprinting requires stamina
+      const slopeSlow = mode === 'land' ? 1 / (1 + Math.min(1.2, slopeAtFeet * 1.5)) : 1.0;
+      const canSprint = input.sprint && stamina > 0.03;
+      const targetSpd = (canSprint ? 5.9 : 3.55) * wadingSlow * slopeSlow;
+      if (canSprint && hasMove && grounded) {
+        stamina = Math.max(0, stamina - clampedDt * (mode === 'wading' ? 0.1 : 0.135));
+      } else if (grounded) {
+        stamina = Math.min(1, stamina + clampedDt * (hasMove ? 0.15 : 0.26));
+      }
       const desiredVx = moveX * targetSpd;
       const desiredVz = moveZ * targetSpd;
       const accel = grounded ? 11.5 : 4.2;
@@ -624,13 +838,46 @@ export function createPlayerController(): PlayerController {
           }
         }
       }
+    } else if (mode === 'climbing') {
+      // Rock / mountain climbing: adhere to steep terrain, move along the face, drain stamina
+      grounded = true;
+      const climbSpd = input.sprint && stamina > 0.15 ? 1.65 : 1.25;
+      velocity.x = THREE.MathUtils.damp(velocity.x, moveX * climbSpd, 8.0, clampedDt);
+      velocity.z = THREE.MathUtils.damp(velocity.z, moveZ * climbSpd, 8.0, clampedDt);
+      if (input.jump) {
+        // Short upward pull-up lunge while stamina allows
+        position.y += 0.45 * clampedDt;
+        stamina = Math.max(0, stamina - clampedDt * 0.035);
+      }
+      if (hasMove) {
+        stamina = Math.max(0, stamina - clampedDt * (input.sprint ? 0.075 : 0.055));
+        const spdNow = Math.hypot(velocity.x, velocity.z);
+        if (spdNow > 0.25) {
+          bobPhase += clampedDt * (spdNow * 2.4 + 1.5);
+          stepAcc += clampedDt * spdNow;
+          if (stepAcc >= 1.15) {
+            stepAcc = 0;
+            callbacks.onFootstep?.(false, 0.45);
+          }
+        }
+      } else {
+        // Catching your breath while hanging on the wall recovers slowly
+        stamina = Math.min(1, stamina + clampedDt * 0.07);
+        bobPhase += clampedDt * 0.8;
+      }
     } else {
       // Swimming on surface OR 3D underwater diving
       grounded = false;
       const inDeepDive = mode === 'underwater';
-      const swimSpd = input.sprint
+      const canSwimSprint = input.sprint && stamina > 0.03;
+      const swimSpd = canSwimSprint
         ? inDeepDive ? 3.85 : 3.45
         : inDeepDive ? 2.45 : 2.25;
+      if (canSwimSprint && hasMove) {
+        stamina = Math.max(0, stamina - clampedDt * (inDeepDive ? 0.10 : 0.12));
+      } else {
+        stamina = Math.min(1, stamina + clampedDt * (inDeepDive ? 0.025 : 0.1));
+      }
 
       // Full 3D look-directed thrust while diving underwater
       let targetVx = moveX * swimSpd;
@@ -735,15 +982,24 @@ export function createPlayerController(): PlayerController {
       nextZ *= pull;
     }
 
-    // Very steep cliff slope guard (stops climbing vertical mountain walls)
-    const nextGround = sampler.heightAt(nextX, nextZ);
-    if (nextGround > groundAtFeet + 1.35 && grounded) {
-      const steepness = (nextGround - groundAtFeet) / Math.max(0.05, Math.hypot(nextX - position.x, nextZ - position.z));
-      if (steepness > 1.75) {
-        nextX = position.x;
-        nextZ = position.z;
-        velocity.x *= 0.25;
-        velocity.z *= 0.25;
+    // Slope guard: walking cannot ascend steep faces, climbing can scale rock up to near-vertical
+    if (grounded) {
+      const stepDist = Math.hypot(nextX - position.x, nextZ - position.z);
+      if (stepDist > 0.0005) {
+        const nextGround = sampler.heightAt(nextX, nextZ);
+        const stepSlope = (nextGround - groundAtFeet) / stepDist;
+        const maxSlope = mode === 'climbing' ? 3.5 : 1.05;
+        if ((mode === 'land' || mode === 'wading') && stepSlope > maxSlope) {
+          nextX = position.x;
+          nextZ = position.z;
+          velocity.x *= 0.25;
+          velocity.z *= 0.25;
+        } else if (mode === 'climbing' && stepSlope > 3.6) {
+          nextX = position.x;
+          nextZ = position.z;
+          velocity.x *= 0.3;
+          velocity.z *= 0.3;
+        }
       }
     }
 
@@ -820,6 +1076,11 @@ export function createPlayerController(): PlayerController {
 
     position.x = nextX;
     position.z = nextZ;
+    if (mode === 'climbing') {
+      // Glue feet to the rock face after collision resolution
+      const rockY = sampler.heightAt(position.x, position.z);
+      position.y = THREE.MathUtils.damp(position.y, rockY, 18.0, clampedDt);
+    }
     speed = Math.hypot(velocity.x, velocity.z);
     distToBoat = Math.hypot(position.x - boatPos.x, position.z - boatPos.z);
 
@@ -836,6 +1097,12 @@ export function createPlayerController(): PlayerController {
       eyeTargetY = position.y + EYE_HEIGHT_STANDING + walkBob - landingSquash;
       swayX = walkSway;
       rollZ = -moveStrafeInput * 0.022;
+    } else if (mode === 'climbing') {
+      // Face-hugging climbing sway with hand-over-hand rhythm
+      const climbBob = Math.sin(bobPhase) * 0.035;
+      eyeTargetY = position.y + EYE_HEIGHT_CLIMBING + climbBob;
+      swayX = Math.cos(bobPhase * 0.5) * 0.05 * Math.min(1, speed / 1.2);
+      rollZ = Math.sin(bobPhase * 0.5) * 0.05 * Math.min(1, speed / 1.2);
     } else if (mode === 'swimming') {
       // Front-crawl feel: alternating pull roll, gentle head rise for a breath each stroke, lateral sway
       const effort = Math.min(1, speed / 2.2);
@@ -889,7 +1156,9 @@ export function createPlayerController(): PlayerController {
       ? 64 + Math.min(4, speed * 0.65)
       : mode === 'swimming'
       ? 60 + Math.min(3, speed * 0.5)
-      : input.sprint && speed > 4.2
+      : mode === 'climbing'
+      ? 57
+      : input.sprint && stamina > 0.03 && speed > 4.2
       ? 62
       : 58;
     if (Math.abs(camera.near - 0.12) > 0.01) camera.near = 0.12;
@@ -1007,13 +1276,17 @@ export function createPlayerController(): PlayerController {
     get breath() {
       return breath;
     },
+    get stamina() {
+      return stamina;
+    },
     get distToBoat() {
       return distToBoat;
     },
     get canBoardBoat() {
-      return active && distToBoat < 5.6;
+      return active && distToBoat < BOARD_BOAT_DISTANCE;
     },
     enterFromBoat,
+    enterOnFoot,
     returnToBoat,
     addLook,
     setTouchInput,

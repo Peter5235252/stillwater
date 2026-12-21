@@ -37,6 +37,7 @@ export interface BoatSystem {
   addCameraOrbit: (dx: number, dy: number) => void;
   addCameraZoom: (delta: number) => void;
   resetForLocation: (loc: LocationConfig) => void;
+  setAnchor: (x: number, z: number, heading: number) => void;
   nudge: (dx: number, dz: number, rollImpulse?: number) => void;
   snapCameraToCurrent: () => void;
   update: (
@@ -1093,6 +1094,27 @@ export function createBoatSystem(
     group.rotation.set(0, heading, 0, 'YXZ');
   };
 
+  const setAnchor = (x: number, z: number, nextHeading: number) => {
+    position.set(x, 0, z);
+    heading = nextHeading;
+    speed = 0;
+    throttle = 0;
+    steerAngle = 0;
+    yawRate = 0;
+    driftVelX = 0;
+    driftVelZ = 0;
+    smoothedY = 0;
+    smoothedPitch = 0;
+    smoothedRoll = 0;
+    bumpRollJolt = 0;
+    orbitYaw = 0;
+    orbitPitch = cameraMode === 'helm' ? 0.03 : 0.16;
+    orbitDist = 8.4;
+    camInitialized = false;
+    group.position.copy(position);
+    group.rotation.set(0, heading, 0, 'YXZ');
+  };
+
   resetForLocation(loc);
 
   const setCameraMode = (mode: CameraMode) => {
@@ -1481,6 +1503,7 @@ export function createBoatSystem(
       camInitialized = false;
     },
     resetForLocation,
+    setAnchor,
     update,
     dispose: () => {
       disposables.forEach((d) => d.dispose());

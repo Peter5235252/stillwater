@@ -15,6 +15,7 @@ import {
 } from './graphics';
 import { CullingStats } from './culling';
 import { WeatherMode } from './weather';
+import { ExplorationHudState } from './exploration';
 
 export interface BoatUIProps {
   activeLocation: LocationId;
@@ -47,6 +48,8 @@ export interface BoatUIProps {
   hudVisible: boolean;
   onTouchThrottle: (v: number) => void;
   onTouchSteer: (v: number) => void;
+  exploration: ExplorationHudState;
+  discoveryToast: { name: string; subtitle: string; key: number } | null;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -227,6 +230,8 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   hudVisible,
   onTouchThrottle,
   onTouchSteer,
+  exploration,
+  discoveryToast,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -284,6 +289,48 @@ export const BoatUI: React.FC<BoatUIProps> = ({
         })}
       </nav>
 
+      {/* Top-Right: understated exploration tracker & nearest landmark waypoint compass */}
+      {exploration.total > 0 && (
+        <div className="pointer-events-none fixed right-6 top-5 text-right hud-text-shadow">
+          <div className="text-[10px] uppercase tracking-[0.16em] text-[#e8e5de]/55">
+            Explored · {exploration.discovered}/{exploration.total}
+          </div>
+          {exploration.nearestName && (
+            <div className="mt-1 flex items-center justify-end gap-1.5 text-[12px] tracking-[0.015em] text-[#f2f0ec]/82">
+              <span
+                className="inline-block text-[10px] leading-none text-[#d8e7dd]/85"
+                style={{ transform: `rotate(${exploration.nearestBearing}rad)` }}
+                aria-hidden="true"
+              >
+                ▲
+              </span>
+              <span>{exploration.nearestName}</span>
+              <span className="font-data text-[11px] text-[#e8e5de]/55">
+                {Math.round(exploration.nearestDist)} m
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Landmark discovery toast */}
+      {discoveryToast && (
+        <div
+          key={discoveryToast.key}
+          className="toast-in pointer-events-none fixed left-1/2 top-28 z-30 -translate-x-1/2 border border-[#f2f0ec]/18 bg-[#101619]/78 px-5 py-2.5 text-center backdrop-blur-sm"
+        >
+          <div className="text-[9.5px] uppercase tracking-[0.2em] text-[#e8e5de]/55">
+            Landmark discovered
+          </div>
+          <div className="mt-0.5 text-[14px] tracking-[0.03em] text-[#f6f4ef]">
+            {discoveryToast.name}
+          </div>
+          <div className="mt-0.5 text-[10.5px] tracking-[0.03em] text-[#e8e5de]/60">
+            {discoveryToast.subtitle}
+          </div>
+        </div>
+      )}
+
       {/* Whisper-quiet location title card that gently appears when arriving somewhere new */}
       <div
         aria-hidden="true"
@@ -305,13 +352,15 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           {playerState.mode === 'boat' ? (
             `${speedKnots.toFixed(1)} kn`
           ) : playerState.mode === 'underwater' ? (
-            `Underwater · ${playerState.depthM.toFixed(1)}m · Breath ${Math.round(playerState.breath * 100)}%`
+            `Underwater · ${playerState.depthM.toFixed(1)}m · Breath ${Math.round(playerState.breath * 100)}%${playerState.stamina < 0.99 ? ` · Stamina ${Math.round(playerState.stamina * 100)}%` : ''}`
           ) : playerState.mode === 'swimming' ? (
-            `Swimming · ${playerState.speedMs.toFixed(1)} m/s${playerState.breath < 0.99 ? ` · Breath ${Math.round(playerState.breath * 100)}%` : ''}`
+            `Swimming · ${playerState.speedMs.toFixed(1)} m/s${playerState.breath < 0.99 ? ` · Breath ${Math.round(playerState.breath * 100)}%` : ''}${playerState.stamina < 0.97 ? ` · Stamina ${Math.round(playerState.stamina * 100)}%` : ''}`
+          ) : playerState.mode === 'climbing' ? (
+            `Climbing · ${playerState.speedMs.toFixed(1)} m/s · Stamina ${Math.round(playerState.stamina * 100)}%`
           ) : playerState.mode === 'wading' ? (
-            `Wading · ${playerState.speedMs.toFixed(1)} m/s`
+            `Wading · ${playerState.speedMs.toFixed(1)} m/s${playerState.stamina < 0.97 ? ` · Stamina ${Math.round(playerState.stamina * 100)}%` : ''}`
           ) : (
-            `On foot · ${playerState.speedMs.toFixed(1)} m/s`
+            `On foot · ${playerState.speedMs.toFixed(1)} m/s${playerState.stamina < 0.97 ? ` · Stamina ${Math.round(playerState.stamina * 100)}%` : ''}`
           )}
         </div>
         <div
@@ -321,8 +370,10 @@ export const BoatUI: React.FC<BoatUIProps> = ({
         >
           {playerState.mode === 'boat'
             ? `WASD · Drag · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · 1–${LOCATIONS.length} places · H`
+            : playerState.mode === 'climbing'
+            ? 'WASD climb · Space pull up · Shift quick-climb · Drag look · E board near boat'
             : playerState.mode === 'land' || playerState.mode === 'wading'
-            ? 'WASD walk · Shift run · Space jump · Drag look · E board near boat'
+            ? 'WASD walk · Shift run · Space jump · steep rock auto-climbs · E board near boat'
             : 'WASD swim · Space up · Ctrl dive · Shift sprint · Drag look · E board near boat'}
         </div>
       </div>

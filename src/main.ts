@@ -69,12 +69,20 @@ import { CullingStats, SceneCullingManager, WireframeTargets } from './culling';
 import { WildlifeSystem, createWildlifeSystem } from './wildlife';
 import { WeatherMode, WeatherSystem, createWeatherSystem } from './weather';
 import {
+  ExplorationHudState,
+  Landmark,
+  createLandmarks,
+  loadExploredMap,
+  saveExploredMap,
+} from './exploration';
+import {
   PlayerController,
   PlayerInput,
   PlayerMode,
   STEP_ASHORE_DISTANCE,
   createPlayerController,
   findShoreExit,
+  findTrailhead,
 } from './player';
 
 export interface PlayerHudState {
@@ -85,6 +93,7 @@ export interface PlayerHudState {
   distToBoatM: number;
   submerged: boolean;
   breath: number;
+  stamina: number;
   shoreNearby: boolean;
 }
 
@@ -108,6 +117,8 @@ export interface EngineCallbacks {
   onAutopilotChanged: (enabled: boolean) => void;
   onWeatherChanged: (mode: WeatherMode) => void;
   onPlayerStateChanged: (state: PlayerHudState) => void;
+  onExploreUpdate: (state: ExplorationHudState) => void;
+  onDiscovery: (name: string, subtitle: string) => void;
   onError: (msg: string) => void;
 }
 
@@ -234,6 +245,9 @@ export class StillwaterEngine {
   private playerEmitTimer = 0;
   private shoreCheckTimer = 0;
   private shoreNearby = false;
+  private landmarks: Landmark[] = [];
+  private exploredMap: Record<string, string[]> = loadExploredMap();
+  private explorationEmitTimer = 0;
   private readonly _savedFogColor = new THREE.Color();
   private readonly _underFogColor = new THREE.Color();
 
@@ -787,6 +801,9 @@ export class StillwaterEngine {
     // Combine collision obstacle lists for smooth boat deflection
     this.obstacles = [...this.terrain.rockObstacles, ...this.vegetation.treeObstacles];
 
+    // Generate deterministic open-world exploration landmarks for this location
+    this.landmarks = createLandmarks(loc, this.sampler, this.obstacles, this.elapsedTime);
+
     // 4. Water surface (planar reflector + Beer-Lambert + Kelvin wake + volumetric fog)
     this.water = createWaterSystem(
       loc,
@@ -826,11 +843,27 @@ export class StillwaterEngine {
     this.weather.setMode(this.weatherMode);
     this.scene.add(this.weather.group);
 
-    // 5. Place boat & camera cleanly at spawn viewpoint (always return player to boat on location switch)
+    // 5. Place boat near a scenic trailhead and start on foot to explore (boat moored nearby to board anytime)
     this.player?.returnToBoat();
     if (this.boat) {
       this.boat.resetForLocation(loc);
+      const trail = findTrailhead(loc, this.sampler, this.obstacles, this.elapsedTime);
+      if (trail) {
+        this.boat.setAnchor(trail.boatX, trail.boatZ, trail.heading);
+      }
       this.boat.update(0.016, this.elapsedTime, loc, this.sampler, this.obstacles, this.input, this.camera, true);
+      if (trail && this.player) {
+        this.player.enterOnFoot(
+          trail.shoreX,
+          trail.shoreZ,
+          trail.yaw,
+          this.sampler,
+          loc,
+          this.elapsedTime,
+          this.boat.position
+        );
+        this.resetCameraFxHistory();
+      }
     }
     this.emitPlayerState();
 
@@ -841,6 +874,69 @@ export class StillwaterEngine {
     this.culling.update(this.camera);
     this.soundscape.setLocation(loc.id, loc.audio);
     this.cb.onLocationChanged(loc.id);
+    this.cb.onExploreUpdate(this.getExplorationState());
+  }
+
+  private getExplorationState(): ExplorationHudState {
+    const explored = new Set(this.exploredMap[this.activeLoc.id] ?? []);
+    let discovered = 0;
+    let nearest: Landmark | null = null;
+    let best = Infinity;
+    const viewerX = this.player?.active ? this.player.position.x : (this.boat?.position.x ?? 0);
+    const viewerZ = this.player?.active ? this.player.position.z : (this.boat?.position.z ?? 0);
+
+    for (const lm of this.landmarks) {
+      if (explored.has(lm.id)) {
+        discovered++;
+        continue;
+      }
+      const d = Math.hypot(lm.x - viewerX, lm.z - viewerZ);
+      if (d < best) {
+        best = d;
+        nearest = lm;
+      }
+    }
+
+    let bearing = 0;
+    if (nearest) {
+      const poiAngle = Math.atan2(nearest.x - viewerX, -(nearest.z - viewerZ));
+      this.camera.getWorldDirection(this._camFwdVec);
+      const fwdAngle = Math.atan2(this._camFwdVec.x, -this._camFwdVec.z);
+      bearing = Math.atan2(Math.sin(poiAngle - fwdAngle), Math.cos(poiAngle - fwdAngle));
+    }
+
+    return {
+      discovered,
+      total: this.landmarks.length,
+      nearestName: nearest?.name ?? '',
+      nearestDist: nearest ? best : 0,
+      nearestKind: nearest?.kind ?? '',
+      nearestBearing: bearing,
+    };
+  }
+
+  private updateExploration(dt: number): void {
+    const viewerX = this.player?.active ? this.player.position.x : this.boat?.position.x;
+    const viewerZ = this.player?.active ? this.player.position.z : this.boat?.position.z;
+    if (viewerX === undefined || viewerZ === undefined) return;
+
+    const explored = new Set(this.exploredMap[this.activeLoc.id] ?? []);
+    let changed = false;
+    for (const lm of this.landmarks) {
+      if (explored.has(lm.id)) continue;
+      if (Math.hypot(lm.x - viewerX, lm.z - viewerZ) < lm.radius) {
+        explored.add(lm.id);
+        this.exploredMap[this.activeLoc.id] = Array.from(explored);
+        saveExploredMap(this.exploredMap);
+        this.cb.onDiscovery(lm.name, lm.subtitle);
+        changed = true;
+      }
+    }
+    this.explorationEmitTimer -= dt;
+    if (changed || this.explorationEmitTimer <= 0) {
+      this.explorationEmitTimer = 0.35;
+      this.cb.onExploreUpdate(this.getExplorationState());
+    }
   }
 
   private getWireframeTargets(): WireframeTargets {
@@ -997,6 +1093,7 @@ export class StillwaterEngine {
       distToBoatM: this.player.distToBoat,
       submerged: this.player.isSubmerged,
       breath: this.player.breath,
+      stamina: this.player.stamina,
       shoreNearby: this.shoreNearby,
     });
   }
@@ -1597,6 +1694,7 @@ export class StillwaterEngine {
 
     this.fpsDisplayMs += (rawFrameMs - this.fpsDisplayMs) * Math.min(0.16, dt * 2.2);
 
+    this.updateExploration(dt);
     this.updateCameraFx(dt);
     this.culling.update(this.camera);
     this.renderOnce();

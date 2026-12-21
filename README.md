@@ -1,6 +1,6 @@
 # Stillwater
 
-A photorealistic, interactive WebGPU boat-riding experience across selectable alpine lakes and southern swamps, built with Three.js (`three/webgpu` + TSL), React 19, Tailwind CSS 4, and Vite.
+A photorealistic open-world exploration game across selectable alpine lakes, snowy mountains, and southern swamps — hike, climb, swim, and cruise by boat — built with Three.js (`three/webgpu` + TSL), React 19, Tailwind CSS 4, and Vite.
 
 ## Highlights
 
@@ -8,7 +8,9 @@ A photorealistic, interactive WebGPU boat-riding experience across selectable al
 - **Physically based water**: Gerstner swell, planar reflections with wind-slick distortion, Beer-Lambert depth absorption, subsurface crest scattering, caustics, shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
 - **Procedural nature**: heightfield terrain with triplanar materials, forests, cypress knees, Spanish moss, reeds, lily pads, boulders, driftwood, wildlife, weather moods, and a fully procedural soundscape.
 - **Seven locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, Dusk Lotus Lagoon, and Frostpeak Snow Basin (snowbound peaks, icy water, drifting flurries).
-- **Go ashore & explore on foot**: near a bank the exit action becomes **Go ashore** (steps you onto the shore to walk/run/jump and explore); in open water it becomes **Swim** and drops you in at the surface. Walk from shore into deep water to start swimming, and walk back out into the shallows to stand up.
+- **Open-world on-foot exploration**: every location starts at a scenic shoreline **trailhead on foot**, with the boat moored a few steps offshore ready to board. Walk along banks, through forests and up mountains; the HUD tracks **landmarks** (summit, deep basin, shoreline, grove) with a compass waypoint and discovery toasts saved between sessions.
+- **Mountain climbing & stamina**: hiking uphill slows with slope; steep rock faces automatically switch into a dedicated **Climbing** mode with hand-over-hand sway and pull-ups. Sprinting, fast swimming and climbing drain a stamina meter, which recovers while resting or walking.
+- **Go ashore & explore on foot**: near a bank the boat exit action becomes **Go ashore**; in open water it becomes **Swim** and slips you into the water at the surface. Walking into deep water starts swimming, and wading back into the shallows stands you back up.
 - **Realistic swimming**: buoyant wave-following surface swim with stroke roll/bob, wading transitions, Ctrl to dive, Space to swim up, Shift to sprint, and a breath-hold meter that forces a natural ascent when depleted (refills at the surface).
 - **Adaptive performance**: hardware tier detection, Auto quality controller targeting 30/45/60 fps, quality presets, live culling/LOD stats, and a detailed Advanced panel.
 
@@ -38,13 +40,15 @@ bun run preview      # serve the production build on port 4173
 
 | Input | Boat | On foot / swimming |
 | --- | --- | --- |
-| `W A S D` / arrows | Throttle, reverse, steer | Walk / swim |
+| `W A S D` / arrows | Throttle, reverse, steer | Walk / climb / swim |
 | Mouse drag | Orbit camera | Look around |
-| `Space` | Brake | Jump on land / swim up underwater |
+| `Space` | Brake | Jump on land / pull up while climbing / swim up underwater |
 | `Ctrl` | — | Dive underwater |
-| `Shift` | — | Sprint / fast swim |
+| `Shift` | — | Sprint / quick-climb / fast swim |
 | `Q` / `C` | — | Dive / toggle camera |
 | `E` | Go ashore near a bank, otherwise Swim | Board boat when close |
+
+Steep rock faces ahead switch you into Climbing automatically while you have stamina. Watch the top-right HUD for the nearest undiscovered landmark and arrow bearing; walking, swimming, climbing, or boating near one discovers it.
 | `C` | Cycle camera (first-person / chase / free) | — |
 | `P` | Autopilot cruise | — |
 | `M` | Mute | Mute |
