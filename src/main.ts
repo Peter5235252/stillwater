@@ -25,6 +25,7 @@ import {
   screenUV,
   screenCoordinate,
   perspectiveDepthToViewZ,
+  renderOutput,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js';
@@ -477,13 +478,8 @@ export class StillwaterEngine {
       const blades = max(pow(max(a0, float(0.0001)), float(150.0)), max(pow(max(a1, float(0.0001)), float(150.0)), pow(max(a2, float(0.0001)), float(150.0))));
       const star = blades.mul(exp(r.mul(-11.0))).mul(0.55);
 
-      // Faint chromatic halo ring around the sun
-      const haloR = exp(abs(r.sub(0.17)).mul(-34.0));
-      const haloG = exp(abs(r.sub(0.176)).mul(-34.0));
-      const haloB = exp(abs(r.sub(0.183)).mul(-34.0));
-      const halo = vec3(haloR, haloG, haloB).mul(0.1);
-
-      const scatter = sunCol.mul(veil.add(star)).add(vec3(haloR, haloG, haloB).mul(vec3(1.0, 0.96, 0.9)).mul(0.14));
+      // Soft atmospheric scatter bloom (a hard circular halo reads as an artifact, so keep only gentle veil + starburst)
+      const scatter = sunCol.mul(veil.add(star));
 
       // Faint internal lens ghosts mirrored along the sun-to-center axis
       const g1d = vec2(screenUV.x.sub(uSunPos.x.add(float(0.5).sub(uSunPos.x).mul(0.38))).mul(aspect), screenUV.y.sub(uSunPos.y.add(float(0.5).sub(uSunPos.y).mul(0.38)))).length();
@@ -617,7 +613,16 @@ export class StillwaterEngine {
         .add(vec3(0.72, 0.88, 0.92).mul(dropRim.add(meniscusGlow)));
     });
 
-    pipeline.outputNode = vec4(underwaterAndWetLens(), 1.0);
+    const finalComposite = underwaterAndWetLens();
+    if (aaMode === 'fxaa') {
+      // FXAA requires display-referred sRGB input: tone-map + encode first, then bypass the pipeline's own output transform.
+      pipeline.outputColorTransform = false;
+      pipeline.outputNode = fxaa(
+        renderOutput(finalComposite, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)
+      ) as unknown as ReturnType<typeof vec4>;
+    } else {
+      pipeline.outputNode = vec4(finalComposite, 1.0);
+    }
     this.pipeline = pipeline;
   }
 

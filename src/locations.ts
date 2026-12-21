@@ -612,8 +612,8 @@ export const LOCATIONS: LocationConfig[] = [
       ],
     },
     sky: {
-      sunElevationDeg: 22.5,
-      sunAzimuthDeg: 132,
+      sunElevationDeg: 24.5,
+      sunAzimuthDeg: 318,
       turbidity: 2.0,
       overcast: 0.08,
       zenithColor: '#1f4f8f',
@@ -626,26 +626,26 @@ export const LOCATIONS: LocationConfig[] = [
       cloudSpeed: 0.01,
       fogColor: '#c9d7df',
       fogDensity: 0.0022,
-      ambientSkyColor: '#9dbde2',
-      ambientGroundColor: '#555a4d',
-      ambientIntensity: 0.9,
-      sunIntensity: 3.5,
-      exposure: 1.0,
+      ambientSkyColor: '#a6c4e6',
+      ambientGroundColor: '#6b6d5e',
+      ambientIntensity: 1.02,
+      sunIntensity: 3.95,
+      exposure: 1.05,
       bloomStrength: 0.12,
       bloomThreshold: 1.65,
       contrast: 1.08,
       saturation: 1.05,
     },
     terrain: {
-      bedLow: '#33413d',
-      bedHigh: '#8f8a7b',
-      wetShore: '#3b3a34',
-      soil: '#6a6353',
-      moss: '#4c5a38',
-      rock: '#b7b2a6',
-      scree: '#c6c0b2',
-      snow: '#f2f5f8',
-      snowElevation: 34.0,
+      bedLow: '#3e504b',
+      bedHigh: '#a59d8c',
+      wetShore: '#4a463c',
+      soil: '#8a7f6a',
+      moss: '#5f6f46',
+      rock: '#ded5c2',
+      scree: '#e7decb',
+      snow: '#f4f7fa',
+      snowElevation: 28.0,
       triplanarScale: 0.065,
       rockSlopeStart: 0.36,
       rockSlopeEnd: 0.62,
@@ -968,6 +968,56 @@ export function createTerrainSampler(loc: LocationConfig): TerrainSampler {
       return h;
     }
 
+    if (loc.id === 'dolomite-fjord') {
+      // Glacial fjord basin walled by sheer pale dolomite cliffs
+      const r = Math.hypot(x * 1.18, (z + 16) * 0.74);
+      const ang = Math.atan2(z + 16, x);
+      const warp =
+        fbm2D(x * 0.014, z * 0.014, s + 23, 4) * 20 +
+        Math.sin(ang * 2.5 + 0.4) * 8 +
+        Math.cos(ang * 5 - 1.0) * 5;
+      const effR = r + warp;
+      const basin = -13.5 * (1 - smoothstep(22, 88, effR));
+      const shelf = smoothstep(28, 62, effR) * (1 - smoothstep(62, 84, effR)) * 1.15;
+      const wallMask = smoothstep(68, 104, effR);
+      const wallNoise = ridged2D(x * 0.018, z * 0.018, s + 71, 5);
+      const wall = Math.pow(wallMask, 1.05) * (34 + wallNoise * 44);
+      const peakMask = smoothstep(96, 185, effR);
+      const peaks = peakMask * ridged2D(x * 0.011, z * 0.011, s + 99, 5) * 52;
+      const micro = fbm2D(x * 0.07, z * 0.07, s + 157, 3) * 0.55;
+      let h = basin + shelf + wall + peaks + micro;
+      const spawnDist = Math.hypot(x - loc.spawnX, z - loc.spawnZ);
+      if (spawnDist < 24) {
+        h = Math.min(h, -5.5 - (1 - spawnDist / 24) * 4.0);
+      }
+      return h;
+    }
+
+    if (loc.id === 'dusk-lagoon') {
+      // Wide, shallow lotus lagoon dotted with low wooded islets
+      const r = Math.hypot(x * 0.95, (z - 4) * 0.88);
+      const ang = Math.atan2(z - 4, x);
+      const warp =
+        fbm2D(x * 0.02, z * 0.02, s + 27, 4) * 24 +
+        Math.sin(ang * 3 + 0.5) * 8 +
+        Math.cos(ang * 5 - 0.9) * 5;
+      const effR = r + warp;
+      const basin = -4.6 * (1 - smoothstep(18, 86, effR));
+      const shelf = smoothstep(46, 68, effR) * (1 - smoothstep(74, 94, effR)) * 0.65;
+      const bank = Math.pow(smoothstep(74, 132, effR), 1.3) * 6.2;
+      const hills = (fbm2D(x * 0.015, z * 0.015, s + 83, 4) * 0.5 + 0.5) * 9.5 * smoothstep(88, 168, effR);
+      const isletA = Math.max(0, 1 - Math.hypot(x - 26, z + 20) / 9) ** 1.7 * 1.7;
+      const isletB = Math.max(0, 1 - Math.hypot(x + 30, z - 8) / 11) ** 1.8 * 2.3;
+      const isletC = Math.max(0, 1 - Math.hypot(x - 8, z + 42) / 7.5) ** 1.7 * 1.45;
+      const micro = fbm2D(x * 0.08, z * 0.08, s + 123, 3) * 0.3;
+      let h = basin + shelf + bank + hills + isletA + isletB + isletC + micro;
+      const spawnDist = Math.hypot(x - loc.spawnX, z - loc.spawnZ);
+      if (spawnDist < 22) {
+        h = Math.min(h, -2.4 - (1 - spawnDist / 22) * 1.6);
+      }
+      return h;
+    }
+
     if (loc.id === 'cypress-bayou') {
       const cx = channelCenterX(z);
       const dist = Math.abs(x - cx);
@@ -1033,6 +1083,7 @@ export function createTerrainSampler(loc: LocationConfig): TerrainSampler {
 
   const channelDistAt = (x: number, z: number): number => {
     if (loc.biome === 'lake') return 0;
+    if (loc.id === 'dusk-lagoon') return 999;
     return Math.abs(x - channelCenterX(z));
   };
 

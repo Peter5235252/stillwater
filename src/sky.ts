@@ -154,7 +154,7 @@ export function createSkySystem(loc: LocationConfig): SkySystem {
       uSkyRealism
     );
 
-    const thresh = float(1.0).sub(uCoverage).mul(0.78).add(0.08);
+    const thresh = float(1.0).sub(uCoverage).mul(0.68).add(0.02);
     const softEdge = mix(uSoftness, uSoftness.mul(0.84), uSkyRealism);
     const density = smoothstep(thresh, thresh.add(softEdge), cloudVal).mul(skyMask);
 

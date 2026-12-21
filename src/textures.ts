@@ -756,6 +756,61 @@ export function generateSpanishMossCard(anisotropy: number): THREE.CanvasTexture
 }
 
 /**
+ * Meadow grass tuft card — dense arching blades with occasional dry straw tips & seed heads
+ */
+export function generateGrassCard(anisotropy: number): THREE.CanvasTexture {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S);
+  const rand = mulberry32(6612);
+
+  const blades = 150;
+  for (let i = 0; i < blades; i++) {
+    const baseX = S * (0.08 + rand() * 0.84);
+    const baseY = S * (0.98 - rand() * 0.06);
+    const len = S * (0.3 + rand() * 0.58);
+    const lean = (rand() - 0.5) * S * 0.34 + (baseX - S * 0.5) * 0.28;
+    const tipX = baseX + lean;
+    const tipY = baseY - len;
+    const dry = rand() > 0.8;
+    const shade = 0.68 + rand() * 0.46;
+    const r = clampByte((dry ? 140 : 66) * shade + rand() * 12);
+    const g = clampByte((dry ? 132 : 96) * shade + rand() * 16);
+    const b = clampByte((dry ? 62 : 40) * shade + rand() * 8);
+    const w = (2.2 + rand() * 3.4) * (S / 512);
+
+    ctx.strokeStyle = `rgb(${r},${g},${b})`;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.quadraticCurveTo(baseX + lean * 0.22, baseY - len * 0.58, tipX, tipY);
+    ctx.stroke();
+
+    // faint sunlit midrib highlight
+    if (rand() > 0.55) {
+      ctx.strokeStyle = `rgba(205,220,140,0.22)`;
+      ctx.lineWidth = w * 0.42;
+      ctx.beginPath();
+      ctx.moveTo(baseX, baseY - len * 0.12);
+      ctx.quadraticCurveTo(baseX + lean * 0.22, baseY - len * 0.58, tipX, tipY);
+      ctx.stroke();
+    }
+
+    // delicate seed heads on tallest stalks
+    if (rand() > 0.86) {
+      ctx.strokeStyle = `rgba(196,172,108,0.85)`;
+      ctx.lineWidth = w * 0.85;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(tipX + (rand() - 0.5) * 14, tipY - 16 - rand() * 20);
+      ctx.stroke();
+    }
+  }
+
+  return finalizeCard(c, anisotropy);
+}
+
+/**
  * Cattail reed cluster card (tall slender arched blades + velvety brown cylindrical heads)
  */
 export function generateCattailCard(anisotropy: number): THREE.CanvasTexture {
@@ -945,6 +1000,7 @@ export interface TextureLibrary {
   cardWillow: THREE.CanvasTexture;
   cardSpanishMoss: THREE.CanvasTexture;
   cardCattail: THREE.CanvasTexture;
+  cardGrass: THREE.CanvasTexture;
   cardLilyPad: THREE.CanvasTexture;
   cardDuckweed: THREE.CanvasTexture;
   softPuff: THREE.CanvasTexture;
@@ -972,6 +1028,7 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
   const cardWillow = generateWillowCard(maxAnisotropy);
   const cardSpanishMoss = generateSpanishMossCard(maxAnisotropy);
   const cardCattail = generateCattailCard(maxAnisotropy);
+  const cardGrass = generateGrassCard(maxAnisotropy);
   const cardLilyPad = generateLilyPadCard(maxAnisotropy);
   const cardDuckweed = generateDuckweedCard(maxAnisotropy);
   const softPuff = generateSoftPuffTexture(maxAnisotropy);
@@ -994,6 +1051,7 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
     cardWillow,
     cardSpanishMoss,
     cardCattail,
+    cardGrass,
     cardLilyPad,
     cardDuckweed,
     softPuff,
@@ -1015,6 +1073,7 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
       cardWillow.dispose();
       cardSpanishMoss.dispose();
       cardCattail.dispose();
+      cardGrass.dispose();
       cardLilyPad.dispose();
       cardDuckweed.dispose();
       softPuff.dispose();

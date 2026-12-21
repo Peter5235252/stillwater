@@ -284,14 +284,14 @@ class WakeSimulator {
           this.ctx.stroke();
         }
       }
-    } else if (this.trailTimer > 0.35) {
-      // Subtle ambient bobbing concentric ring around parked boat
+    } else if (this.trailTimer > 0.5) {
+      // Very faint ambient bobbing ripple around the parked boat (low alpha so it never accumulates into a bright ring)
       this.trailTimer = 0;
       const [bx, by] = toPx(boatX, boatZ);
-      this.ctx.strokeStyle = 'rgba(165,24,90,0.16)';
-      this.ctx.lineWidth = 2.0;
+      this.ctx.strokeStyle = 'rgba(135,0,10,0.018)';
+      this.ctx.lineWidth = 2.4;
       this.ctx.beginPath();
-      this.ctx.arc(bx, by, 12, 0, Math.PI * 2);
+      this.ctx.arc(bx, by, 13, 0, Math.PI * 2);
       this.ctx.stroke();
     }
 

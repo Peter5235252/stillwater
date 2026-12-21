@@ -531,6 +531,11 @@ export function createTerrainSystem(
 
     // Macro organic light/shadow dapple + real-time drifting cloud shadows on High/Ultra
     col.mulAssign(float(0.86).add(mNoise.mul(0.28)).mul(cloudTrans));
+
+    // Close-range micro speckle (gravel, sand grain & needle litter) breaks up smooth texture magnification
+    const microFade = float(1.0).sub(smoothstep(float(10.0), float(42.0), cameraPosition.sub(wp).length()));
+    const speck = sin(wp.x.mul(37.1).add(wp.y.mul(11.3))).mul(sin(wp.z.mul(41.7).sub(wp.x.mul(9.1))));
+    col.mulAssign(float(1.0).add(speck.mul(0.06).mul(microFade).mul(atmo.realismFactor)).add(float(0.025).mul(microFade).mul(atmo.realismFactor)));
     return col;
   })();
 
@@ -563,7 +568,18 @@ export function createTerrainSystem(
     const nRockFine = triplanarNormalOffset(rockSet.normalMap, wp, wn, uTriScale.mul(3.8));
     const nSoil = triplanarNormalOffset(soilSet.normalMap, wp, wn, float(0.24));
     const detail = mix(nSoil.mul(0.55), nRock.mul(0.7).add(nRockFine.mul(0.38)), rockMask);
-    const perturbedW = normalize(wn.add(detail.mul(atmo.realismFactor).mul(distFade).mul(0.9)));
+    // Extra fine procedural grain relief near the camera (grit, wet sand & pebbles)
+    const microFade = float(1.0).sub(smoothstep(float(8.0), float(34.0), dist));
+    const microN = vec3(
+      sin(wp.x.mul(17.3).add(wp.y.mul(7.1))).mul(cos(wp.z.mul(13.7))),
+      float(0.0),
+      cos(wp.z.mul(19.1).sub(wp.x.mul(5.7))).mul(sin(wp.y.mul(11.3).add(wp.x.mul(3.3))))
+    );
+    const perturbedW = normalize(
+      wn
+        .add(detail.mul(atmo.realismFactor).mul(distFade).mul(0.9))
+        .add(microN.mul(0.07).mul(microFade).mul(atmo.realismFactor))
+    );
     return normalize(cameraViewMatrix.mul(vec4(perturbedW, float(0.0))).xyz);
   })();
 

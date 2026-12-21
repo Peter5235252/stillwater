@@ -18,6 +18,7 @@ import {
   smoothstep,
   clamp,
   sin,
+  cos,
   uv,
   instanceIndex,
 } from 'three/tsl';
@@ -1097,6 +1098,21 @@ function createOrganicDuckweedGeo(): THREE.BufferGeometry {
   return g;
 }
 
+/** Crossed alpha-card grass tuft (3 planes) with bottom-anchored UVs for wind sway */
+function createGrassTuftGeometry(): THREE.BufferGeometry {
+  const planes: THREE.BufferGeometry[] = [];
+  for (let p = 0; p < 3; p++) {
+    const g = new THREE.PlaneGeometry(1.2, 0.86, 1, 1);
+    g.translate(0, 0.43, 0);
+    g.rotateY((p / 3) * Math.PI + 0.18);
+    planes.push(g);
+  }
+  const merged = mergeGeometries(planes, false);
+  planes.forEach((g) => g.dispose());
+  if (!merged) throw new Error('Unable to build grass tuft geometry');
+  return merged;
+}
+
 export function createVegetationSystem(
   loc: LocationConfig,
   sampler: TerrainSampler,
@@ -1170,9 +1186,17 @@ export function createVegetationSystem(
       const canopyAO = clamp(positionWorld.y.mul(0.082).add(0.58), float(0.58), float(1.08));
       const upBounce = smoothstep(float(-0.45), float(0.85), normalWorld.y);
       const shadowMul = sampleCloudShadow ? sampleCloudShadow(positionWorld) : float(1.0);
+      // World-space leaf clump variation mimics clustered foliage volumes & sunlit outer sprays
+      const clumpA = sin(positionWorld.x.mul(0.83).add(sin(positionWorld.z.mul(0.61))));
+      const clumpB = sin(positionWorld.z.mul(1.37).sub(positionWorld.x.mul(0.47)).add(positionWorld.y.mul(0.9)));
+      const clump = clamp(clumpA.mul(0.5).add(0.5).mul(0.6).add(clumpB.mul(0.5).add(0.5).mul(0.4)), float(0.0), float(1.0));
+      const sunFacing = clamp(dot(normalWorld, uSunDir).mul(0.5).add(0.5), float(0.0), float(1.0));
+      const leafVar = mix(float(0.8), float(1.14), clump.mul(0.72).add(sunFacing.mul(0.28)));
       const shaded = tex.rgb
         .mul(canopyAO)
         .mul(mix(vec3(0.81, 0.86, 0.9), vec3(1.06, 1.03, 0.96), upBounce))
+        .mul(mix(vec3(0.96, 0.99, 1.04), vec3(1.08, 1.04, 0.94), clump.mul(0.55).add(sunFacing.mul(0.45))))
+        .mul(leafVar)
         .mul(mix(float(0.78), float(1.0), shadowMul));
       return vec4(shaded, tex.a);
     })();
@@ -1839,6 +1863,85 @@ export function createVegetationSystem(
           ],
         });
       }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Instanced Meadow Grass & Bank Undergrowth (crossed alpha cards with wind sway)
+  // ---------------------------------------------------------------------------
+  {
+    const grassGeo = createGrassTuftGeometry();
+    disposables.push(grassGeo);
+
+    const grassMat = new THREE.MeshStandardNodeMaterial();
+    grassMat.map = textures.cardGrass;
+    grassMat.alphaTest = 0.36;
+    grassMat.side = THREE.DoubleSide;
+    grassMat.roughness = 0.78;
+    grassMat.metalness = 0.0;
+
+    grassMat.positionNode = Fn(() => {
+      const p = positionLocal.toVar();
+      const hWeight = clamp(p.y.mul(1.15), float(0.0), float(1.0));
+      const instSeed = float(instanceIndex).mul(2.3999);
+      const phase = p.x.mul(2.1).add(p.z.mul(1.7)).add(instSeed).add(uTime.mul(1.7));
+      const sway = sin(phase).mul(0.14).add(sin(phase.mul(2.2).add(0.7)).mul(0.05));
+      p.x.addAssign(sway.mul(uWindStr).mul(hWeight));
+      p.z.addAssign(sin(phase.mul(0.8).add(1.9)).mul(uWindStr).mul(0.08).mul(hWeight));
+      return p;
+    })();
+
+    grassMat.emissiveNode = Fn(() => {
+      const viewToFrag = normalize(positionWorld.sub(cameraPosition));
+      const sss = pow(clamp(dot(viewToFrag, uSunDir), float(0.0001), float(1.0)), float(3.0));
+      const tipMask = smoothstep(float(0.12), float(0.9), positionLocal.y);
+      return uBacklitCol.rgb.mul(uSunTint.rgb).mul(sss).mul(uBacklitStr).mul(0.2).mul(tipMask);
+    })();
+    disposables.push(grassMat);
+
+    const grassTarget = loc.biome === 'lake' ? (loc.id === 'dolomite-fjord' ? 6200 : 5200) : 2800;
+    const grassMats: THREE.Matrix4[] = [];
+    const grassCols: THREE.Color[] = [];
+    let gAtt = 0;
+    while (grassMats.length < grassTarget && gAtt < grassTarget * 28) {
+      gAtt++;
+      const range = loc.biome === 'swamp' ? 100 : 122;
+      const x = (rand() * 2 - 1) * range;
+      const z = (rand() * 2 - 1) * range;
+      if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < 7) continue;
+      const h = sampler.heightAt(x, z);
+      if (h < 0.16) continue;
+      const maxH = loc.biome === 'swamp' ? 2.6 : 5.4;
+      if (h > maxH) continue;
+      if (loc.biome === 'swamp' && sampler.channelDistAt(x, z) < 5.0) continue;
+      if (h > 3.0 && rand() > 0.35) continue;
+      if (sampler.slopeAt(x, z) > 0.46) continue;
+
+      const sc = 0.72 + rand() * 0.72;
+      dummy.position.set(x, h - 0.04, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(sc * (0.85 + rand() * 0.35), sc * (0.62 + rand() * 0.58), sc);
+      dummy.updateMatrix();
+      grassMats.push(dummy.matrix.clone());
+
+      const v = 0.5 + rand() * 0.26;
+      if (loc.biome === 'swamp') instColor.setRGB(v * 1.0, v * 0.94, v * 0.68);
+      else instColor.setRGB(v * 0.9, v * 0.96, v * 0.68);
+      grassCols.push(instColor.clone());
+    }
+
+    if (grassMats.length > 0) {
+      const grassIM = new THREE.InstancedMesh(grassGeo, grassMat, grassMats.length);
+      grassMats.forEach((m, i) => {
+        grassIM.setMatrixAt(i, m);
+        grassIM.setColorAt(i, grassCols[i]);
+      });
+      grassIM.instanceMatrix.needsUpdate = true;
+      if (grassIM.instanceColor) grassIM.instanceColor.needsUpdate = true;
+      grassIM.receiveShadow = true;
+      grassIM.castShadow = false;
+      grassIM.computeBoundingSphere();
+      group.add(grassIM);
     }
   }
 
