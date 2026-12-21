@@ -49,6 +49,8 @@ export default function App() {
     canBoard: false,
     distToBoatM: 0,
     submerged: false,
+    breath: 1,
+    shoreNearby: false,
   });
 
   const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPresetId>(initialRef.current.preset);

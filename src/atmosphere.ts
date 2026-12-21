@@ -55,6 +55,15 @@ export function getAtmospherePreset(loc: LocationConfig): AtmospherePreset {
         rayStrength: 0.18,
         rayDensity: 0.76,
       };
+    case 'frostpeak-basin':
+      return {
+        heightDensity: 0.0088,
+        heightFalloff: 0.125,
+        scatterStrength: 0.5,
+        scatterPower: 6.8,
+        rayStrength: 0.32,
+        rayDensity: 0.9,
+      };
     case 'dolomite-fjord':
       return {
         heightDensity: 0.0068,

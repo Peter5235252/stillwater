@@ -6,7 +6,8 @@ export type LocationId =
   | 'dolomite-fjord'
   | 'cypress-bayou'
   | 'reed-slough'
-  | 'dusk-lagoon';
+  | 'dusk-lagoon'
+  | 'frostpeak-basin';
 
 export interface WaveComponent {
   /** Normalized horizontal direction */
@@ -153,7 +154,7 @@ export const LOCATIONS: LocationConfig[] = [
     spawnZ: 28,
     spawnHeading: -0.14,
     minNavDepth: 0.9,
-    maxDistanceFromOrigin: 95,
+    maxDistanceFromOrigin: 120,
     water: {
       shallowColor: '#2d7a78',
       deepColor: '#0e2c3a',
@@ -262,7 +263,7 @@ export const LOCATIONS: LocationConfig[] = [
     spawnZ: 24,
     spawnHeading: 0.18,
     minNavDepth: 0.85,
-    maxDistanceFromOrigin: 82,
+    maxDistanceFromOrigin: 112,
     water: {
       shallowColor: '#3a595c',
       deepColor: '#132028',
@@ -371,7 +372,7 @@ export const LOCATIONS: LocationConfig[] = [
     spawnZ: 34,
     spawnHeading: 0.0,
     minNavDepth: 0.55,
-    maxDistanceFromOrigin: 82,
+    maxDistanceFromOrigin: 100,
     water: {
       shallowColor: '#5c4b28',
       deepColor: '#16140c',
@@ -480,7 +481,7 @@ export const LOCATIONS: LocationConfig[] = [
     spawnZ: 36,
     spawnHeading: -0.08,
     minNavDepth: 0.55,
-    maxDistanceFromOrigin: 85,
+    maxDistanceFromOrigin: 108,
     water: {
       shallowColor: '#565c32',
       deepColor: '#1a2013',
@@ -589,7 +590,7 @@ export const LOCATIONS: LocationConfig[] = [
     spawnZ: 30,
     spawnHeading: -0.12,
     minNavDepth: 0.9,
-    maxDistanceFromOrigin: 98,
+    maxDistanceFromOrigin: 124,
     water: {
       shallowColor: '#4d9a9a',
       deepColor: '#0b2a3d',
@@ -698,7 +699,7 @@ export const LOCATIONS: LocationConfig[] = [
     spawnZ: 32,
     spawnHeading: 0.06,
     minNavDepth: 0.55,
-    maxDistanceFromOrigin: 86,
+    maxDistanceFromOrigin: 106,
     water: {
       shallowColor: '#4a5a3e',
       deepColor: '#121a18',
@@ -793,6 +794,115 @@ export const LOCATIONS: LocationConfig[] = [
       insectFreq: 4100,
       birdIntervalSec: [6.0, 13],
       isSwamp: true,
+    },
+  },
+  {
+    id: 'frostpeak-basin',
+    shortName: 'Frostpeak',
+    name: 'Frostpeak Snow Basin',
+    biome: 'lake',
+    seed: 8673,
+    worldSize: 480,
+    terrainSegments: 320,
+    spawnX: 0,
+    spawnZ: 34,
+    spawnHeading: -0.1,
+    minNavDepth: 0.9,
+    maxDistanceFromOrigin: 124,
+    water: {
+      shallowColor: '#5c8f9c',
+      deepColor: '#0f2533',
+      absorption: [0.78, 0.3, 0.24],
+      scatterColor: '#2a6f84',
+      foamColor: '#f0f6fa',
+      roughness: 0.03,
+      reflectionStrength: 0.96,
+      reflectionDistortion: 0.015,
+      rippleScale: 0.85,
+      rippleStrength: 0.15,
+      rippleSpeed: 0.5,
+      shoreFoamWidth: 0.5,
+      causticStrength: 0.34,
+      waves: [
+        { dirX: 0.74, dirZ: 0.67, wavelength: 15.0, amplitude: 0.048, steepness: 0.18, speed: 1.0 },
+        { dirX: -0.44, dirZ: 0.9, wavelength: 9.8, amplitude: 0.032, steepness: 0.16, speed: 1.12 },
+        { dirX: 0.55, dirZ: -0.84, wavelength: 5.9, amplitude: 0.018, steepness: 0.13, speed: 1.3 },
+        { dirX: -0.87, dirZ: -0.49, wavelength: 3.5, amplitude: 0.01, steepness: 0.1, speed: 1.5 },
+      ],
+    },
+    sky: {
+      sunElevationDeg: 15.5,
+      sunAzimuthDeg: 205,
+      turbidity: 1.7,
+      overcast: 0.14,
+      zenithColor: '#23508f',
+      horizonColor: '#dbe6f0',
+      sunTint: '#ffe7c4',
+      cloudColor: '#ffffff',
+      cloudShadowColor: '#8aa0bc',
+      cloudCoverage: 0.3,
+      cloudSoftness: 0.22,
+      cloudSpeed: 0.009,
+      fogColor: '#cfdbe6',
+      fogDensity: 0.0029,
+      ambientSkyColor: '#a9c1e0',
+      ambientGroundColor: '#6e7278',
+      ambientIntensity: 0.98,
+      sunIntensity: 3.45,
+      exposure: 1.02,
+      bloomStrength: 0.13,
+      bloomThreshold: 1.55,
+      contrast: 1.07,
+      saturation: 1.02,
+    },
+    terrain: {
+      bedLow: '#243a40',
+      bedHigh: '#8b9ba0',
+      wetShore: '#4a5257',
+      soil: '#8b8f95',
+      moss: '#48503e',
+      rock: '#8b939c',
+      scree: '#a6aeb6',
+      snow: '#f7fbff',
+      snowElevation: 3.5,
+      triplanarScale: 0.07,
+      rockSlopeStart: 0.34,
+      rockSlopeEnd: 0.6,
+      wetBandHeight: 0.45,
+    },
+    vegetation: {
+      treeCount: 470,
+      spruceRatio: 0.62,
+      pineRatio: 0.34,
+      birchRatio: 0.04,
+      cypressRatio: 0,
+      willowRatio: 0,
+      kneeClusters: 0,
+      mossCurtainDensity: 0,
+      reedClusters: 0,
+      lilyPadClusters: 0,
+      duckweedPatches: 0,
+      boulderCount: 330,
+      logCount: 18,
+      windStrength: 0.58,
+      pollenCount: 260,
+      pollenColor: '#f4f8ff',
+      foliageTintA: '#2c4034',
+      foliageTintB: '#4a5c4d',
+      backlitColor: '#b9c9d8',
+      backlitStrength: 0.34,
+      mistPlanes: 13,
+      mistColor: '#e8f0f8',
+      mistOpacity: 0.17,
+    },
+    audio: {
+      windFreq: 470,
+      windGain: 0.135,
+      waterLapGain: 0.12,
+      insectGain: 0.0,
+      insectFreq: 0,
+      birdIntervalSec: [6.0, 13],
+      isSwamp: false,
     },
   },
 ];
@@ -964,6 +1074,33 @@ export function createTerrainSampler(loc: LocationConfig): TerrainSampler {
       const spawnDist = Math.hypot(x - loc.spawnX, z - loc.spawnZ);
       if (spawnDist < 18) {
         h = Math.min(h, -3.2 - (1 - spawnDist / 18) * 2.5);
+      }
+      return h;
+    }
+
+    if (loc.id === 'frostpeak-basin') {
+      // High snowbound cirque: deep cold lake ringed by towering snow-laden peaks
+      const r = Math.hypot(x * 0.92, z * 0.88);
+      const ang = Math.atan2(z, x);
+      const warp =
+        fbm2D(x * 0.012, z * 0.012, s + 13, 4) * 26 +
+        Math.sin(ang * 3 + 1.2) * 10 +
+        Math.cos(ang * 5 - 0.4) * 7;
+      const effR = r + warp;
+      const lakeDepth = -11.5 * (1 - smoothstep(16, 78, effR));
+      const shoal = fbm2D(x * 0.04, z * 0.04, s + 37, 3) * 1.2;
+      const talus = Math.pow(smoothstep(62, 128, effR), 1.25) * 26;
+      const peakMask = smoothstep(92, 195, effR);
+      const ridge = ridged2D(x * 0.0125, z * 0.0125, s + 71, 5);
+      const ridgeDetail = ridged2D(x * 0.034, z * 0.034, s + 99, 3) * 5.0;
+      const northBoost = 1.0 + 0.55 * smoothstep(20, -150, z) * (1 - smoothstep(40, 160, Math.abs(x + 8)));
+      const peaks = peakMask * (ridge * 58 + ridgeDetail) * northBoost;
+      const micro = fbm2D(x * 0.075, z * 0.075, s + 157, 3) * 0.6;
+      let h = lakeDepth + talus + peaks + micro;
+      if (effR > 46 && effR < 88) h += shoal * 0.55;
+      const spawnDist = Math.hypot(x - loc.spawnX, z - loc.spawnZ);
+      if (spawnDist < 24) {
+        h = Math.min(h, -5.5 - (1 - spawnDist / 24) * 4.0);
       }
       return h;
     }

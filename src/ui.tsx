@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor } from 'lucide-react';
+import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints } from 'lucide-react';
 import { LOCATIONS, LocationId } from './locations';
 import { CameraMode } from './boat';
 import { PlayerHudState } from './main.ts';
@@ -98,6 +98,7 @@ const LOCATION_BLURBS: Record<LocationId, string> = {
   'cypress-bayou': 'Spanish moss and cypress knees · warm haze',
   'reed-slough': 'Low golden sun over endless reeds',
   'dusk-lagoon': 'Lotus pads and fireflies · violet dusk',
+  'frostpeak-basin': 'Snowbound peaks · icy calm and drifting flurries',
 };
 
 const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -304,9 +305,9 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           {playerState.mode === 'boat' ? (
             `${speedKnots.toFixed(1)} kn`
           ) : playerState.mode === 'underwater' ? (
-            `Underwater · ${playerState.depthM.toFixed(1)}m · ∞ air`
+            `Underwater · ${playerState.depthM.toFixed(1)}m · Breath ${Math.round(playerState.breath * 100)}%`
           ) : playerState.mode === 'swimming' ? (
-            `Swimming · ${playerState.speedMs.toFixed(1)} m/s`
+            `Swimming · ${playerState.speedMs.toFixed(1)} m/s${playerState.breath < 0.99 ? ` · Breath ${Math.round(playerState.breath * 100)}%` : ''}`
           ) : playerState.mode === 'wading' ? (
             `Wading · ${playerState.speedMs.toFixed(1)} m/s`
           ) : (
@@ -319,8 +320,10 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           }`}
         >
           {playerState.mode === 'boat'
-            ? `WASD · Drag · C perspective · E step out · P cruise · 1–${LOCATIONS.length} places · H`
-            : 'WASD · Drag · Space jump/up · Ctrl dive · Shift fast · E board'}
+            ? `WASD · Drag · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · 1–${LOCATIONS.length} places · H`
+            : playerState.mode === 'land' || playerState.mode === 'wading'
+            ? 'WASD walk · Shift run · Space jump · Drag look · E board near boat'
+            : 'WASD swim · Space up · Ctrl dive · Shift sprint · Drag look · E board near boat'}
         </div>
       </div>
 
@@ -668,19 +671,32 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           <button
             type="button"
             onClick={onToggleExitBoat}
-            title={playerState.mode === 'boat' ? 'Step out to walk & swim (E)' : 'Return to boat (E)'}
+            title={
+              playerState.mode === 'boat'
+                ? playerState.shoreNearby
+                  ? 'Step ashore and explore on foot (E)'
+                  : 'Jump in for a swim (E)'
+                : 'Return to boat (E)'
+            }
             className="flex items-center gap-1.5 text-[12px] tracking-[0.02em] text-[#f2f0ec]/82 hover:text-[#ffffff] cursor-pointer transition-colors"
           >
             {playerState.mode === 'boat' ? (
-              <>
-                <Waves className="w-3.5 h-3.5 stroke-[1.6]" />
-                <span className="whitespace-nowrap">Swim</span>
-              </>
+              playerState.shoreNearby ? (
+                <>
+                  <Footprints className="w-3.5 h-3.5 stroke-[1.6]" />
+                  <span className="whitespace-nowrap">Go ashore</span>
+                </>
+              ) : (
+                <>
+                  <Waves className="w-3.5 h-3.5 stroke-[1.6]" />
+                  <span className="whitespace-nowrap">Swim</span>
+                </>
+              )
             ) : (
               <>
                 <Anchor className="w-3.5 h-3.5 stroke-[1.6]" />
                 <span className="whitespace-nowrap">
-                  {playerState.canBoard ? 'Board' : `Boat · ${Math.round(playerState.distToBoatM)}m`}
+                  {playerState.canBoard ? 'Board boat' : `Boat · ${Math.round(playerState.distToBoatM)}m`}
                 </span>
               </>
             )}

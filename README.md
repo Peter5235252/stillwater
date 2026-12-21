@@ -7,7 +7,9 @@ A photorealistic, interactive WebGPU boat-riding experience across selectable al
 - **WebGPU renderer with automatic WebGL2 fallback**, ACES filmic tone mapping, and a custom TSL post-processing pipeline: bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, depth-aware camera motion blur, cinematic near/far depth of field, procedural lens dirt, lens flare with anamorphic streak, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, and film grain. High/Ultra enable the full camera FX stack; each effect has a toggle and strength slider in the Advanced settings panel.
 - **Physically based water**: Gerstner swell, planar reflections with wind-slick distortion, Beer-Lambert depth absorption, subsurface crest scattering, caustics, shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
 - **Procedural nature**: heightfield terrain with triplanar materials, forests, cypress knees, Spanish moss, reeds, lily pads, boulders, driftwood, wildlife, weather moods, and a fully procedural soundscape.
-- **Six locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, and Dusk Lotus Lagoon.
+- **Seven locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, Dusk Lotus Lagoon, and Frostpeak Snow Basin (snowbound peaks, icy water, drifting flurries).
+- **Go ashore & explore on foot**: near a bank the exit action becomes **Go ashore** (steps you onto the shore to walk/run/jump and explore); in open water it becomes **Swim** and drops you in at the surface. Walk from shore into deep water to start swimming, and walk back out into the shallows to stand up.
+- **Realistic swimming**: buoyant wave-following surface swim with stroke roll/bob, wading transitions, Ctrl to dive, Space to swim up, Shift to sprint, and a breath-hold meter that forces a natural ascent when depleted (refills at the surface).
 - **Adaptive performance**: hardware tier detection, Auto quality controller targeting 30/45/60 fps, quality presets, live culling/LOD stats, and a detailed Advanced panel.
 
 ## Requirements
@@ -36,13 +38,13 @@ bun run preview      # serve the production build on port 4173
 
 | Input | Boat | On foot / swimming |
 | --- | --- | --- |
-| `W A S D` / arrows | Throttle, reverse, steer | Move |
+| `W A S D` / arrows | Throttle, reverse, steer | Walk / swim |
 | Mouse drag | Orbit camera | Look around |
-| `Space` | Brake | Jump / swim up |
-| `Ctrl` | — | Dive |
-| `Shift` | — | Sprint |
+| `Space` | Brake | Jump on land / swim up underwater |
+| `Ctrl` | — | Dive underwater |
+| `Shift` | — | Sprint / fast swim |
 | `Q` / `C` | — | Dive / toggle camera |
-| `E` | Step out of the boat | Board boat |
+| `E` | Go ashore near a bank, otherwise Swim | Board boat when close |
 | `C` | Cycle camera (first-person / chase / free) | — |
 | `P` | Autopilot cruise | — |
 | `M` | Mute | Mute |

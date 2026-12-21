@@ -46,6 +46,7 @@ export interface PlayerController {
   readonly isSubmerged: boolean;
   readonly submergedFactor: number;
   readonly lensWetness: number;
+  readonly breath: number;
   readonly distToBoat: number;
   readonly canBoardBoat: boolean;
   enterFromBoat: (
@@ -93,9 +94,78 @@ const EYE_HEIGHT_SWIMMING = 0.24;
 const PLAYER_RADIUS = 0.42;
 const GRAVITY = 17.5;
 const JUMP_SPEED_LAND = 6.2;
-const JUMP_SPEED_WATER = 5.4;
 const MAX_BUBBLES = 76;
 const MOTE_COUNT = 220;
+/** Maximum coastline distance at which E steps the player directly onto dry land/wading shore. */
+export const STEP_ASHORE_DISTANCE = 6.2;
+
+export interface ShoreExitInfo {
+  available: boolean;
+  x: number;
+  z: number;
+  y: number;
+  dist: number;
+  wading: boolean;
+}
+
+/**
+ * Finds the nearest walkable shoreline point (dry bank or ankle-deep margin) reachable from the boat.
+ * Used both for the context-aware "Go ashore" / "Swim" prompt and for realistic boat exit placement.
+ */
+export function findShoreExit(
+  boatPos: THREE.Vector3,
+  sampler: TerrainSampler,
+  obstacles: Obstacle[],
+  loc: LocationConfig,
+  elapsedTime: number,
+  maxDist = 16,
+  angles = 24,
+  step = 0.8
+): ShoreExitInfo {
+  let best: ShoreExitInfo | null = null;
+  let bestScore = Infinity;
+
+  for (let ai = 0; ai < angles; ai++) {
+    const ang = (ai / angles) * Math.PI * 2;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    for (let d = 2.0; d <= maxDist; d += step) {
+      const x = boatPos.x + ca * d;
+      const z = boatPos.z + sa * d;
+      if (Math.hypot(x, z) > loc.maxDistanceFromOrigin + 22) break;
+      const ground = sampler.heightAt(x, z);
+      const wave = sampleWaveHeight(x, z, elapsedTime, loc.water.waves);
+      const depth = wave - ground;
+      // Allow dry bank and knee/waist-deep wading shelves right off the boat's beaching depth
+      if (depth > 0.72) continue;
+      if (sampler.slopeAt(x, z) > 0.62) continue;
+
+      let blocked = false;
+      for (let i = 0; i < obstacles.length; i++) {
+        const ob = obstacles[i];
+        const dx = x - ob.x;
+        const dz = z - ob.z;
+        const r = ob.radius + 0.72;
+        if (dx * dx + dz * dz < r * r) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      const wading = depth > 0.06;
+      const score = d + (wading ? 1.2 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = { available: true, x, z, y: ground, dist: d, wading };
+      }
+      // Nearest valid spot along this ray is all we need
+      break;
+    }
+  }
+
+  return best ?? { available: false, x: boatPos.x, z: boatPos.z, y: 0, dist: Infinity, wading: false };
+}
 
 const _dummy = new THREE.Object3D();
 const _fwd = new THREE.Vector3();
@@ -227,6 +297,7 @@ export function createPlayerController(): PlayerController {
   let landingSquash = 0;
   let touchThrottle = 0;
   let touchSteer = 0;
+  let breath = 1;
 
   const isPositionClear = (
     x: number,
@@ -258,61 +329,99 @@ export function createPlayerController(): PlayerController {
     const fwdX = -Math.sin(boatHeading);
     const fwdZ = -Math.cos(boatHeading);
 
-    // Choose a clear exit spot beside the boat (starboard, port, stern, bow)
-    const candidates: Array<[number, number, number]> = [
-      [boatPos.x + rightX * 2.25, boatPos.z + rightZ * 2.25, boatHeading - Math.PI * 0.5],
-      [boatPos.x - rightX * 2.25, boatPos.z - rightZ * 2.25, boatHeading + Math.PI * 0.5],
-      [boatPos.x - fwdX * 3.45, boatPos.z - fwdZ * 3.45, boatHeading + Math.PI],
-      [boatPos.x + fwdX * 3.35, boatPos.z + fwdZ * 3.35, boatHeading],
-    ];
+    // Context-aware exit: near a bank, step ashore and explore on foot; otherwise slip into the water to swim.
+    const shore = findShoreExit(boatPos, sampler, obstacles, loc, elapsedTime, STEP_ASHORE_DISTANCE, 28, 0.65);
+    const steppingAshore = shore.available;
 
-    let spawnX = candidates[0][0];
-    let spawnZ = candidates[0][1];
-    let spawnYaw = candidates[0][2];
-    for (const [cx, cz, cyaw] of candidates) {
-      if (isPositionClear(cx, cz, obstacles, 0.2)) {
-        spawnX = cx;
-        spawnZ = cz;
-        spawnYaw = cyaw;
-        break;
+    let spawnX: number;
+    let spawnZ: number;
+    let spawnYaw: number;
+
+    if (steppingAshore) {
+      spawnX = shore.x;
+      spawnZ = shore.z;
+      // Face inland (away from the boat)
+      spawnYaw = Math.atan2(-(shore.x - boatPos.x), -(shore.z - boatPos.z));
+    } else {
+      // Open water: enter beside the boat, preferring the side facing the nearest distant shore
+      const farShore = findShoreExit(boatPos, sampler, obstacles, loc, elapsedTime, 20, 24, 0.9);
+      const candidates: Array<[number, number]> = [];
+      if (farShore.available) {
+        const dx = farShore.x - boatPos.x;
+        const dz = farShore.z - boatPos.z;
+        const dl = Math.max(0.001, Math.hypot(dx, dz));
+        candidates.push([boatPos.x + (dx / dl) * 2.25, boatPos.z + (dz / dl) * 2.25]);
+      }
+      candidates.push(
+        [boatPos.x + rightX * 2.25, boatPos.z + rightZ * 2.25],
+        [boatPos.x - rightX * 2.25, boatPos.z - rightZ * 2.25],
+        [boatPos.x - fwdX * 3.45, boatPos.z - fwdZ * 3.45],
+        [boatPos.x + fwdX * 3.35, boatPos.z + fwdZ * 3.35]
+      );
+      spawnX = candidates[0][0];
+      spawnZ = candidates[0][1];
+      for (const [cx, cz] of candidates) {
+        if (isPositionClear(cx, cz, obstacles, 0.2)) {
+          spawnX = cx;
+          spawnZ = cz;
+          break;
+        }
+      }
+      if (farShore.available) {
+        spawnYaw = Math.atan2(-(farShore.x - boatPos.x), -(farShore.z - boatPos.z));
+      } else {
+        spawnYaw = boatHeading - Math.PI * 0.5;
       }
     }
 
     const groundY = sampler.heightAt(spawnX, spawnZ);
     const waveY = sampleWaveHeight(spawnX, spawnZ, elapsedTime, loc.water.waves);
-    const inDeepWater = groundY < waveY - 0.85;
+    const waterDepth = Math.max(0, waveY - groundY);
+    const inDeepWater = !steppingAshore && waterDepth > 1.05;
 
     yaw = spawnYaw;
-    pitch = inDeepWater ? -0.1 : -0.05;
+    pitch = inDeepWater ? -0.06 : -0.04;
     bobPhase = 0;
     stepAcc = 0;
     strokeAcc = 0;
+    breath = 1;
     wasSubmerged = false;
     submergedFactor = 0;
     landingSquash = 0;
     jumpCooldown = 0.22;
 
-    if (inDeepWater) {
-      // Hop briskly off the gunwale into the water with a satisfying small splash!
-      position.set(spawnX, waveY + 0.42, spawnZ);
-      velocity.set(-Math.sin(yaw) * 1.6, 1.45, -Math.cos(yaw) * 1.6);
+    if (steppingAshore) {
+      position.set(spawnX, groundY, spawnZ);
+      velocity.set(0, 0, 0);
+      grounded = true;
+      mode = waterDepth > 0.08 ? 'wading' : 'land';
+      lensWetness = 0;
+    } else if (inDeepWater) {
+      // Slip gently off the gunwale into the water and float up to the surface
+      position.set(spawnX, waveY - 0.14, spawnZ);
+      velocity.set(-Math.sin(spawnYaw) * 1.15, 0.25, -Math.cos(spawnYaw) * 1.15);
       grounded = false;
       mode = 'swimming';
-      lensWetness = 0.65;
-      for (let i = 0; i < 14; i++) {
-        spawnBubble(spawnX, waveY - 0.22, spawnZ, 0.9, 1.05);
+      lensWetness = 0.72;
+      for (let i = 0; i < 10; i++) {
+        spawnBubble(spawnX, waveY - 0.3, spawnZ, 0.85, 1.0);
       }
     } else {
-      position.set(spawnX, Math.max(groundY, waveY - 0.8), spawnZ);
-      velocity.set(0, 0.5, 0);
+      // Shallow water near shore: wade in
+      position.set(spawnX, Math.max(groundY, waveY - 0.3), spawnZ);
+      velocity.set(0, 0, 0);
       grounded = true;
-      mode = groundY < waveY - 0.08 ? 'wading' : 'land';
+      mode = waterDepth > 0.08 ? 'wading' : 'land';
       lensWetness = 0;
     }
 
-    eyePosition.set(position.x, position.y + (inDeepWater ? 0.25 : EYE_HEIGHT_STANDING), position.z);
+    eyePosition.set(
+      position.x,
+      position.y + (mode === 'swimming' ? EYE_HEIGHT_SWIMMING + 0.4 : EYE_HEIGHT_STANDING),
+      position.z
+    );
     distToBoat = Math.hypot(position.x - boatPos.x, position.z - boatPos.z);
-    return { splashed: inDeepWater, waveY };
+    return { splashed: !steppingAshore && waterDepth > 0.22, waveY };
   };
 
   const returnToBoat = () => {
@@ -324,6 +433,7 @@ export function createPlayerController(): PlayerController {
     submergedFactor = 0;
     underwaterDepth = 0;
     lensWetness = 0;
+    breath = 1;
     moteIM.visible = false;
     bubbleIM.count = 0;
   };
@@ -383,19 +493,58 @@ export function createPlayerController(): PlayerController {
     const moveStrafeInput = (input.right ? 1 : 0) - (input.left ? 1 : 0) + (Math.abs(touchSteer) > 0.05 ? touchSteer : 0);
     const hasMove = Math.abs(moveFwdInput) > 0.04 || Math.abs(moveStrafeInput) > 0.04;
 
-    // Determine player movement mode smoothly
+    // Determine player movement mode with coherent land ↔ wade ↔ surface-swim ↔ dive transitions
     const prevMode = mode;
-    const isUnderwaterNow = eyePosition.y < waveY - 0.08;
-    const chestSubmerged = position.y < waveY - 0.85 && waterDepthAtPos > 0.95;
+    const overHeadDepth = waterDepthAtPos > 1.05;
+    const wasGroundMode = prevMode === 'land' || prevMode === 'wading';
+    const isDivingIntent = input.dive || pitch < -0.38 || velocity.y < -0.65;
 
-    if (isUnderwaterNow) {
-      mode = 'underwater';
-    } else if (chestSubmerged || (prevMode === 'swimming' && waterDepthAtPos > 0.78 && !grounded) || (prevMode === 'underwater' && waterDepthAtPos > 0.72)) {
-      mode = 'swimming';
-    } else if (waterDepthAtPos > 0.14 && position.y <= waveY + 0.18) {
-      mode = 'wading';
+    if (prevMode === 'underwater') {
+      // Surface once the eyes break the waterline (exhausted breath forces an ascent in the physics below)
+      if (eyePosition.y > waveY - 0.04) {
+        mode = waterDepthAtPos > 0.82 ? 'swimming' : waterDepthAtPos > 0.14 ? 'wading' : 'land';
+      } else {
+        mode = 'underwater';
+      }
+    } else if (prevMode === 'swimming') {
+      if (!overHeadDepth && waterDepthAtPos < 0.86) {
+        // Reached the shallows — stand up and start wading / walking
+        mode = waterDepthAtPos > 0.14 ? 'wading' : 'land';
+      } else if (eyePosition.y < waveY - 0.06 && isDivingIntent) {
+        mode = 'underwater';
+      } else if (eyePosition.y < waveY - 0.6) {
+        mode = 'underwater';
+      } else {
+        mode = 'swimming';
+      }
     } else {
-      mode = 'land';
+      // On foot / wading: stepping into over-head-deep water starts swimming at the surface
+      if (overHeadDepth) {
+        mode = 'swimming';
+      } else if (waterDepthAtPos > 0.14 && position.y <= waveY + 0.18) {
+        mode = 'wading';
+      } else {
+        mode = 'land';
+      }
+    }
+
+    if (wasGroundMode && mode === 'swimming') {
+      // Walking off a drop-off: pop up to the surface instead of sinking straight to the lake bed
+      position.y = Math.max(position.y, waveY - 0.32);
+      velocity.y = Math.max(velocity.y, 1.25);
+      grounded = false;
+      lensWetness = Math.max(lensWetness, 0.5);
+      callbacks.onSplash?.(position.x, waveY, position.z, 0.6);
+    }
+    if (prevMode === 'swimming' && (mode === 'wading' || mode === 'land')) {
+      grounded = true;
+    }
+
+    // Breath-hold meter: drains underwater (faster when sprinting), recovers quickly when breathing air
+    if (mode === 'underwater') {
+      breath = Math.max(0, breath - clampedDt / (input.sprint ? 20 : 30));
+    } else {
+      breath = Math.min(1, breath + clampedDt / 2.2);
     }
 
     // Horizontal camera-basis directions
@@ -476,20 +625,20 @@ export function createPlayerController(): PlayerController {
         }
       }
     } else {
-      // Swimming on surface OR true 3D Underwater diving (with infinite breathing!)
+      // Swimming on surface OR 3D underwater diving
       grounded = false;
       const inDeepDive = mode === 'underwater';
       const swimSpd = input.sprint
-        ? inDeepDive ? 4.3 : 3.9
-        : inDeepDive ? 2.65 : 2.35;
+        ? inDeepDive ? 3.85 : 3.45
+        : inDeepDive ? 2.45 : 2.25;
 
-      // Full 3D look-directed thrust while diving underwater!
+      // Full 3D look-directed thrust while diving underwater
       let targetVx = moveX * swimSpd;
       let targetVz = moveZ * swimSpd;
       let targetVy = 0;
 
       if (inDeepDive) {
-        // Looking up/down while swimming forward smoothly glides vertically through the water
+        // Looking up/down while kicking forward glides naturally through the water column
         const pitchCos = Math.cos(pitch);
         const pitchSin = Math.sin(pitch);
         if (Math.abs(moveFwdInput) > 0.04) {
@@ -497,43 +646,40 @@ export function createPlayerController(): PlayerController {
           targetVz = (_fwd.z * pitchCos * moveFwdInput + _right.z * moveStrafeInput) * swimSpd;
           targetVy = pitchSin * moveFwdInput * swimSpd * 0.92;
         }
-        if (input.jump) targetVy += 2.65 * (input.sprint ? 1.25 : 1.0);
-        if (input.dive) targetVy -= 2.45 * (input.sprint ? 1.25 : 1.0);
+        if (input.jump) targetVy += 2.5 * (input.sprint ? 1.2 : 1.0);
+        if (input.dive) targetVy -= 2.35 * (input.sprint ? 1.2 : 1.0);
+        // Out of breath → natural buoyancy lifts you gently to the surface
+        if (breath <= 0.001) targetVy = Math.max(targetVy, 2.35);
         // Gentle neutral buoyancy keeps you calmly suspended when not actively swimming
-        if (!hasMove && !input.jump && !input.dive) {
-          targetVy = Math.sin(elapsedTime * 1.1) * 0.06;
+        if (!hasMove && !input.jump && !input.dive && breath > 0.001) {
+          targetVy = Math.sin(elapsedTime * 1.1) * 0.05;
         }
         velocity.x = THREE.MathUtils.damp(velocity.x, targetVx, 4.4, clampedDt);
         velocity.z = THREE.MathUtils.damp(velocity.z, targetVz, 4.4, clampedDt);
         velocity.y = THREE.MathUtils.damp(velocity.y, targetVy, 4.8, clampedDt);
       } else {
-        // Surface swimming: buoyant float right at eye height above rippling waves
-        velocity.x = THREE.MathUtils.damp(velocity.x, targetVx, 4.8, clampedDt);
-        velocity.z = THREE.MathUtils.damp(velocity.z, targetVz, 4.8, clampedDt);
+        // Surface swimming: body floats along the actual moving wave surface with gentle stroke surge
+        const strokeSurge = hasMove ? 1.0 + Math.sin(bobPhase * 2.0) * 0.08 : 1.0;
+        velocity.x = THREE.MathUtils.damp(velocity.x, targetVx * strokeSurge, 3.8, clampedDt);
+        velocity.z = THREE.MathUtils.damp(velocity.z, targetVz * strokeSurge, 3.8, clampedDt);
 
         const floatTargetY = waveY - 0.14;
         if (input.dive) {
-          // Smooth purposeful dive beneath the surface!
-          velocity.y = THREE.MathUtils.damp(velocity.y, -3.1, 6.0, clampedDt);
-        } else if (input.jump && position.y <= waveY + 0.16 && jumpCooldown <= 0) {
-          // Energetic leap straight up out of the water!
-          velocity.y = JUMP_SPEED_WATER;
-          jumpCooldown = 0.42;
-          callbacks.onSplash?.(position.x, waveY, position.z, 1.18);
-          for (let i = 0; i < 12; i++) spawnBubble(position.x, waveY - 0.15, position.z, 1.0, 1.1);
+          // Purposeful duck-dive beneath the surface
+          velocity.y = THREE.MathUtils.damp(velocity.y, -2.9, 6.0, clampedDt);
         } else if (position.y > waveY + 0.12) {
-          // Falling back down from a water jump under gravity
+          // Entering from a drop or falling back under gravity
           velocity.y -= GRAVITY * clampedDt;
         } else {
-          // Buoyant spring pulling calmly back to wave surface
+          // Buoyant spring pulling calmly back to the moving wave surface
           const buoyErr = floatTargetY - position.y;
-          velocity.y += buoyErr * 18.0 * clampedDt;
-          velocity.y = THREE.MathUtils.damp(velocity.y, 0, 5.2, clampedDt);
+          velocity.y += buoyErr * 17.0 * clampedDt;
+          velocity.y = THREE.MathUtils.damp(velocity.y, 0, 5.4, clampedDt);
         }
 
-        // Also allow diving by looking steeply downward and pressing forward!
+        // Also duck under by looking steeply downward and pressing forward
         if (moveFwdInput > 0.25 && pitch < -0.52) {
-          velocity.y = Math.min(velocity.y, -1.85);
+          velocity.y = Math.min(velocity.y, -1.8);
         }
       }
 
@@ -691,10 +837,12 @@ export function createPlayerController(): PlayerController {
       swayX = walkSway;
       rollZ = -moveStrafeInput * 0.022;
     } else if (mode === 'swimming') {
-      const strokeBob = Math.sin(bobPhase) * (0.048 + Math.min(0.032, speed * 0.012));
-      eyeTargetY = position.y + EYE_HEIGHT_SWIMMING + 0.18 + strokeBob;
-      swayX = Math.cos(bobPhase * 0.5) * 0.026 * Math.min(1, speed / 2.2);
-      rollZ = Math.sin(bobPhase * 0.5) * 0.038 * Math.min(1, speed / 2.0) - moveStrafeInput * 0.03;
+      // Front-crawl feel: alternating pull roll, gentle head rise for a breath each stroke, lateral sway
+      const effort = Math.min(1, speed / 2.2);
+      const strokeBob = Math.sin(bobPhase) * (0.042 + effort * 0.03) + Math.sin(bobPhase * 2.0) * 0.014;
+      eyeTargetY = position.y + EYE_HEIGHT_SWIMMING + 0.19 + strokeBob;
+      swayX = Math.cos(bobPhase * 0.5) * (0.02 + effort * 0.016);
+      rollZ = Math.sin(bobPhase * 0.5) * 0.062 * effort - moveStrafeInput * 0.036;
     } else {
       // Underwater gentle buoyant glide sway
       eyeTargetY = position.y + 0.22 + Math.sin(bobPhase * 0.85) * 0.035;
@@ -855,6 +1003,9 @@ export function createPlayerController(): PlayerController {
     },
     get lensWetness() {
       return lensWetness;
+    },
+    get breath() {
+      return breath;
     },
     get distToBoat() {
       return distToBoat;

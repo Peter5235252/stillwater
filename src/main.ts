@@ -68,7 +68,14 @@ import {
 import { CullingStats, SceneCullingManager, WireframeTargets } from './culling';
 import { WildlifeSystem, createWildlifeSystem } from './wildlife';
 import { WeatherMode, WeatherSystem, createWeatherSystem } from './weather';
-import { PlayerController, PlayerInput, PlayerMode, createPlayerController } from './player';
+import {
+  PlayerController,
+  PlayerInput,
+  PlayerMode,
+  STEP_ASHORE_DISTANCE,
+  createPlayerController,
+  findShoreExit,
+} from './player';
 
 export interface PlayerHudState {
   mode: PlayerMode;
@@ -77,6 +84,8 @@ export interface PlayerHudState {
   canBoard: boolean;
   distToBoatM: number;
   submerged: boolean;
+  breath: number;
+  shoreNearby: boolean;
 }
 
 export interface GraphicsStatus {
@@ -223,6 +232,8 @@ export class StillwaterEngine {
     touchSteer: 0,
   };
   private playerEmitTimer = 0;
+  private shoreCheckTimer = 0;
+  private shoreNearby = false;
   private readonly _savedFogColor = new THREE.Color();
   private readonly _underFogColor = new THREE.Color();
 
@@ -714,6 +725,8 @@ export class StillwaterEngine {
   private buildLocationScene(loc: LocationConfig): void {
     this.activeLoc = loc;
     this.resetCameraFxHistory();
+    this.shoreCheckTimer = 0;
+    this.shoreNearby = false;
     this.sampler = createTerrainSampler(loc);
     this.renderer.toneMappingExposure = loc.sky.exposure;
     this.uSaturation.value = loc.sky.saturation;
@@ -949,6 +962,7 @@ export class StillwaterEngine {
       this.uUnderwaterDepth.value = 0;
       this.uLensWetness.value = 0;
       this.resetCameraFxHistory();
+      this.shoreCheckTimer = 0;
       this.soundscape.setPlayerAcousticState(0, true);
       this.emitPlayerState();
     } else {
@@ -982,7 +996,30 @@ export class StillwaterEngine {
       canBoard: this.player.canBoardBoat,
       distToBoatM: this.player.distToBoat,
       submerged: this.player.isSubmerged,
+      breath: this.player.breath,
+      shoreNearby: this.shoreNearby,
     });
+  }
+
+  private updateShorePrompt(dt: number): void {
+    this.shoreCheckTimer -= dt;
+    if (this.shoreCheckTimer > 0) return;
+    this.shoreCheckTimer = 0.3;
+    if (!this.boat || this.player?.active || this.transitioning) {
+      this.shoreNearby = false;
+      return;
+    }
+    const sh = findShoreExit(
+      this.boat.position,
+      this.sampler,
+      this.obstacles,
+      this.activeLoc,
+      this.elapsedTime,
+      STEP_ASHORE_DISTANCE,
+      28,
+      0.65
+    );
+    this.shoreNearby = sh.available;
   }
 
   toggleMute(): void {
@@ -1539,6 +1576,7 @@ export class StillwaterEngine {
       }
       const bedHeight = this.sampler.heightAt(focusX, focusZ);
       const nearShore = THREE.MathUtils.clamp((bedHeight + 2.6) / 2.6, 0, 1);
+      this.updateShorePrompt(dt);
       this.soundscape.update(dt, this.elapsedTime, this.boat.speed, inPlayerMode ? 0 : this.boat.throttle, nearShore);
 
       this.speedEmitTimer += dt;

@@ -206,6 +206,21 @@ export class SoundscapeEngine {
           echoWet: 0.42,
           shoreBaseGain: 0.038,
         };
+      case 'frostpeak-basin':
+        return {
+          windLowFreq: 240,
+          windLowGain: 0.13,
+          windHighFreq: 2100,
+          windHighQ: 1.45,
+          windHighGain: 0.085,
+          cicadaFreq: 0,
+          cicadaGain: 0.0,
+          cricketFreq: 0,
+          cricketRate: 0,
+          cricketGain: 0.0,
+          echoWet: 0.46,
+          shoreBaseGain: 0.06,
+        };
       case 'dolomite-fjord':
         return {
           windLowFreq: 290,
@@ -1549,6 +1564,11 @@ export class SoundscapeEngine {
           else if (r < 0.8) this.playHermitThrush();
           else this.playWoodpeckerKnock();
           break;
+        case 'frostpeak-basin':
+          if (r < 0.44) this.playLoonWail(true);
+          else if (r < 0.76) this.playDistantHawk();
+          else this.playWoodpeckerKnock();
+          break;
         case 'dolomite-fjord':
           if (r < 0.48) this.playLoonWail(false);
           else if (r < 0.78) this.playHermitThrush();
@@ -1584,6 +1604,10 @@ export class SoundscapeEngine {
           break;
         case 'misty-cove':
           if (r < 0.6) this.playHermitThrush();
+          else this.playWoodpeckerKnock();
+          break;
+        case 'frostpeak-basin':
+          if (r < 0.62) this.playChickadee();
           else this.playWoodpeckerKnock();
           break;
         case 'dolomite-fjord':
