@@ -39,6 +39,12 @@ export interface GraphicsSettings {
   chromaticStrength: number; // 0.0 .. 0.3
   filmGrainEnabled: boolean;
   lensFlareEnabled: boolean;
+  lensDirtEnabled: boolean;
+  lensDirtStrength: number; // 0.0 .. 1.0
+  motionBlurEnabled: boolean;
+  motionBlurStrength: number; // 0.0 .. 1.2
+  dofEnabled: boolean;
+  dofStrength: number; // 0.0 .. 1.0
   waterCausticsEnabled: boolean;
   lodQuality: LodQuality;
   frustumCulling: boolean;
@@ -77,7 +83,7 @@ export const SHADOW_CONFIG: Record<
   low: { enabled: true, mapSize: 1024, radius: 1.8 },
   medium: { enabled: true, mapSize: 1024, radius: 2.1 },
   high: { enabled: true, mapSize: 2048, radius: 2.4 },
-  ultra: { enabled: true, mapSize: 4096, radius: 3.0 },
+  ultra: { enabled: true, mapSize: 3072, radius: 2.8 },
 };
 
 export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
@@ -101,6 +107,12 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticStrength: 0.06,
     filmGrainEnabled: true,
     lensFlareEnabled: true,
+    lensDirtEnabled: false,
+    lensDirtStrength: 0.45,
+    motionBlurEnabled: false,
+    motionBlurStrength: 0.35,
+    dofEnabled: false,
+    dofStrength: 0.35,
     waterCausticsEnabled: true,
     lodQuality: 'low',
     frustumCulling: true,
@@ -127,6 +139,12 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticStrength: 0.08,
     filmGrainEnabled: true,
     lensFlareEnabled: true,
+    lensDirtEnabled: true,
+    lensDirtStrength: 0.35,
+    motionBlurEnabled: true,
+    motionBlurStrength: 0.45,
+    dofEnabled: false,
+    dofStrength: 0.4,
     waterCausticsEnabled: true,
     lodQuality: 'medium',
     frustumCulling: true,
@@ -137,7 +155,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     resolutionScale: 1.0,
     maxPixelRatio: 1.75,
     reflectionEnabled: true,
-    reflectionScale: 1.0,
+    reflectionScale: 0.92,
     shadowQuality: 'high',
     shadowCastFoliage: true,
     aaMode: 'smaa',
@@ -153,6 +171,12 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticStrength: 0.11,
     filmGrainEnabled: true,
     lensFlareEnabled: true,
+    lensDirtEnabled: true,
+    lensDirtStrength: 0.6,
+    motionBlurEnabled: true,
+    motionBlurStrength: 0.65,
+    dofEnabled: true,
+    dofStrength: 0.5,
     waterCausticsEnabled: true,
     lodQuality: 'high',
     frustumCulling: true,
@@ -163,7 +187,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     resolutionScale: 1.0,
     maxPixelRatio: 2.0,
     reflectionEnabled: true,
-    reflectionScale: 1.15,
+    reflectionScale: 1.0,
     shadowQuality: 'ultra',
     shadowCastFoliage: true,
     aaMode: 'smaa',
@@ -179,6 +203,12 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticStrength: 0.1,
     filmGrainEnabled: true,
     lensFlareEnabled: true,
+    lensDirtEnabled: true,
+    lensDirtStrength: 0.85,
+    motionBlurEnabled: true,
+    motionBlurStrength: 0.85,
+    dofEnabled: true,
+    dofStrength: 0.7,
     waterCausticsEnabled: true,
     lodQuality: 'ultra',
     frustumCulling: true,

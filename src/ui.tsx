@@ -587,6 +587,57 @@ export const BoatUI: React.FC<BoatUIProps> = ({
                     enabled={effectiveSettings.lensFlareEnabled}
                     onChange={(v) => onChangeSettings({ lensFlareEnabled: v })}
                   />
+                  <ToggleRow
+                    label="Lens dirt"
+                    enabled={effectiveSettings.lensDirtEnabled}
+                    onChange={(v) => onChangeSettings({ lensDirtEnabled: v })}
+                  />
+                  {effectiveSettings.lensDirtEnabled && (
+                    <SliderRow
+                      label="Dirt amount"
+                      valueText={`${Math.round(effectiveSettings.lensDirtStrength * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={effectiveSettings.lensDirtStrength}
+                      onChange={(v) => onChangeSettings({ lensDirtStrength: v })}
+                      ariaLabel="Lens dirt amount"
+                    />
+                  )}
+                  <ToggleRow
+                    label="Motion blur"
+                    enabled={effectiveSettings.motionBlurEnabled}
+                    onChange={(v) => onChangeSettings({ motionBlurEnabled: v })}
+                  />
+                  {effectiveSettings.motionBlurEnabled && (
+                    <SliderRow
+                      label="Blur amount"
+                      valueText={`${Math.round(effectiveSettings.motionBlurStrength * 100)}%`}
+                      min={0}
+                      max={1.2}
+                      step={0.05}
+                      value={effectiveSettings.motionBlurStrength}
+                      onChange={(v) => onChangeSettings({ motionBlurStrength: v })}
+                      ariaLabel="Motion blur amount"
+                    />
+                  )}
+                  <ToggleRow
+                    label="Depth of field"
+                    enabled={effectiveSettings.dofEnabled}
+                    onChange={(v) => onChangeSettings({ dofEnabled: v })}
+                  />
+                  {effectiveSettings.dofEnabled && (
+                    <SliderRow
+                      label="Aperture blur"
+                      valueText={`${Math.round(effectiveSettings.dofStrength * 100)}%`}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={effectiveSettings.dofStrength}
+                      onChange={(v) => onChangeSettings({ dofStrength: v })}
+                      ariaLabel="Depth of field amount"
+                    />
+                  )}
 
                   <SectionLabel>Culling</SectionLabel>
                   <ToggleRow

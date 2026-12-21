@@ -4,7 +4,7 @@ A photorealistic, interactive WebGPU boat-riding experience across selectable al
 
 ## Highlights
 
-- **WebGPU renderer with automatic WebGL2 fallback**, ACES filmic tone mapping, and a custom TSL post-processing pipeline (bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, lens flare, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, film grain).
+- **WebGPU renderer with automatic WebGL2 fallback**, ACES filmic tone mapping, and a custom TSL post-processing pipeline: bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, depth-aware camera motion blur, cinematic near/far depth of field, procedural lens dirt, lens flare with anamorphic streak, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, and film grain. High/Ultra enable the full camera FX stack; each effect has a toggle and strength slider in the Advanced settings panel.
 - **Physically based water**: Gerstner swell, planar reflections with wind-slick distortion, Beer-Lambert depth absorption, subsurface crest scattering, caustics, shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
 - **Procedural nature**: heightfield terrain with triplanar materials, forests, cypress knees, Spanish moss, reeds, lily pads, boulders, driftwood, wildlife, weather moods, and a fully procedural soundscape.
 - **Six locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, and Dusk Lotus Lagoon.

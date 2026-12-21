@@ -756,6 +756,84 @@ export function generateSpanishMossCard(anisotropy: number): THREE.CanvasTexture
 }
 
 /**
+ * Photographic lens dirt & dust transmission map (greyscale-ish with warm/cool smudges,
+ * fine dust specks and faint cleaning scratches). Used to scatter bloom & flare on the lens.
+ */
+export function generateLensDirtTexture(): THREE.CanvasTexture {
+  const S = 1024;
+  const [c, ctx] = makeCanvas(S);
+  const rand = mulberry32(12039);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, S, S);
+
+  // Large soft out-of-focus smudges / fingerprint oils
+  for (let i = 0; i < 30; i++) {
+    const x = rand() * S;
+    const y = rand() * S;
+    const r = (45 + rand() * 190) * (S / 1024);
+    const a = 0.05 + rand() * 0.2;
+    const tint = rand() > 0.5 ? '255,244,226' : '210,228,255';
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(${tint},${a.toFixed(3)})`);
+    g.addColorStop(0.5, `rgba(${tint},${(a * 0.42).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(
+      x,
+      y,
+      r * (0.65 + rand() * 0.85),
+      r * (0.32 + rand() * 0.55),
+      rand() * Math.PI,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+
+  // Fine dust particles
+  for (let i = 0; i < 650; i++) {
+    const x = rand() * S;
+    const y = rand() * S;
+    const r = (0.5 + rand() * 2.6) * (S / 1024);
+    const a = 0.08 + rand() * 0.42;
+    ctx.fillStyle = `rgba(255,246,230,${a.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Faint curved cleaning scratches
+  for (let i = 0; i < 20; i++) {
+    const x = rand() * S;
+    const y = rand() * S;
+    const len = 90 + rand() * 420;
+    const ang = (rand() - 0.5) * 1.1 + (rand() > 0.5 ? 0 : Math.PI / 2);
+    ctx.strokeStyle = `rgba(255,250,240,${(0.04 + rand() * 0.1).toFixed(3)})`;
+    ctx.lineWidth = (0.6 + rand() * 1.3) * (S / 1024);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(
+      x + Math.cos(ang) * len * 0.5 + (rand() - 0.5) * 46,
+      y + Math.sin(ang) * len * 0.5 + (rand() - 0.5) * 46,
+      x + Math.cos(ang) * len,
+      y + Math.sin(ang) * len
+    );
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Meadow grass tuft card — dense arching blades with occasional dry straw tips & seed heads
  */
 export function generateGrassCard(anisotropy: number): THREE.CanvasTexture {
@@ -1004,6 +1082,7 @@ export interface TextureLibrary {
   cardLilyPad: THREE.CanvasTexture;
   cardDuckweed: THREE.CanvasTexture;
   softPuff: THREE.CanvasTexture;
+  lensDirt: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -1032,6 +1111,7 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
   const cardLilyPad = generateLilyPadCard(maxAnisotropy);
   const cardDuckweed = generateDuckweedCard(maxAnisotropy);
   const softPuff = generateSoftPuffTexture(maxAnisotropy);
+  const lensDirt = generateLensDirtTexture();
 
   return {
     rock,
@@ -1055,6 +1135,7 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
     cardLilyPad,
     cardDuckweed,
     softPuff,
+    lensDirt,
     dispose: () => {
       rock.dispose();
       soilLake.dispose();
@@ -1077,6 +1158,7 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
       cardLilyPad.dispose();
       cardDuckweed.dispose();
       softPuff.dispose();
+      lensDirt.dispose();
     },
   };
 }

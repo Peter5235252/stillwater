@@ -5,12 +5,14 @@ import {
   pass,
   saturation,
   uniform,
+  texture,
   pow,
   max,
   min,
   abs,
   sin,
   cos,
+  sqrt,
   vec2,
   vec3,
   vec4,
@@ -26,6 +28,7 @@ import {
   screenCoordinate,
   perspectiveDepthToViewZ,
   renderOutput,
+  If,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js';
@@ -138,6 +141,13 @@ export class StillwaterEngine {
   private uSharpenLobe = uniform(0.72);
   private uFilmGrainToggle = uniform(1.0);
   private uFlareMult = uniform(1.0);
+  private uLensDirtStrength = uniform(0.6);
+  private uMotionBlurStrength = uniform(0.65);
+  private uDofStrength = uniform(0.5);
+  private uBlurActive = uniform(1.0);
+  private uPrevViewProj = uniform(new THREE.Matrix4());
+  private uInvViewProj = uniform(new THREE.Matrix4());
+  private uFocusDistance = uniform(8.0);
   private uCamNear = uniform(0.3);
   private uCamFar = uniform(620.0);
   private uInvAspect = uniform(9 / 16);
@@ -182,6 +192,11 @@ export class StillwaterEngine {
   private readonly _sunWorldVec = new THREE.Vector3();
   private readonly _sunProjVec = new THREE.Vector3();
   private readonly _camFwdVec = new THREE.Vector3();
+  // Camera reprojection history for motion blur + smoothed DoF focus
+  private readonly _prevViewProjMat = new THREE.Matrix4();
+  private readonly _currViewProjMat = new THREE.Matrix4();
+  private _motionHistoryReady = false;
+  private _focusDistSmoothed = 8.0;
 
   private activeLoc: LocationConfig = LOCATIONS[0];
   private sampler: TerrainSampler;
@@ -381,6 +396,71 @@ export class StillwaterEngine {
     const uSharpenLobe = this.uSharpenLobe;
     const uFilmGrainToggle = this.uFilmGrainToggle;
     const uFlareMult = this.uFlareMult;
+    const uLensDirt = this.uLensDirtStrength;
+    const uMotionBlur = this.uMotionBlurStrength;
+    const uDof = this.uDofStrength;
+    const uBlurActive = this.uBlurActive;
+    const uPrevViewProj = this.uPrevViewProj;
+    const uInvViewProj = this.uInvViewProj;
+    const uFocusDist = this.uFocusDistance;
+
+    // Pre-filter scene through depth-aware camera motion blur + cinematic depth of field.
+    // Single fused gather pass: golden-angle aperture disc swept along the camera reprojection vector.
+    // Both current inverse-VP and previous VP come from the exact same JS camera matrices (no idle drift).
+    const preFilteredScene = Fn(() => {
+      const rawDepth = sceneDepth.sample(screenUV).x;
+      const centerDist = perspectiveDepthToViewZ(rawDepth, uCamNear, uCamFar).negate();
+
+      // Reconstruct world position from screenUV + depth (WebGPU: uv y=0 top, depth in [0,1])
+      const ndcX = screenUV.x.mul(2.0).sub(1.0);
+      const ndcY = float(1.0).sub(screenUV.y.mul(2.0));
+      const worldH = uInvViewProj.mul(vec4(ndcX, ndcY, rawDepth, float(1.0)));
+      const worldPos = worldH.xyz.div(worldH.w.add(float(0.000001)));
+      const prevClip = uPrevViewProj.mul(vec4(worldPos, float(1.0)));
+      const prevNdc = prevClip.xy.div(prevClip.w.add(float(0.000001)));
+      const prevUv = vec2(prevNdc.x.mul(0.5).add(0.5), float(0.5).sub(prevNdc.y.mul(0.5)));
+
+      const velocityRaw = screenUV.sub(prevUv);
+      const vLen = velocityRaw.length();
+      // Deadzone kills sub-pixel numerical drift when the camera is stationary
+      const vExcess = max(vLen.sub(0.0006), float(0.0));
+      const vSafe = max(vLen, float(0.00001));
+      const velocity = velocityRaw
+        .mul(vExcess.div(vSafe))
+        .mul(min(float(1.0), float(0.045).div(vSafe)))
+        .mul(uMotionBlur);
+
+      // Restrained cinematic CoC: sharp focal zone around the boat, gentle far-background softness,
+      // and only a tiny near blur for very close foreground elements.
+      const farCoc = smoothstep(uFocusDist.mul(1.8), uFocusDist.mul(5.5), centerDist);
+      const nearCoc = float(1.0).sub(smoothstep(uFocusDist.mul(0.22), uFocusDist.mul(0.5), centerDist)).mul(0.7);
+      const coc = clamp(max(farCoc, nearCoc).mul(uDof), float(0.0), float(1.0));
+      const discRadius = coc.mul(0.0048);
+
+      const sumCol = sceneColor.sample(screenUV).rgb.toVar();
+      const sumW = float(1.0).toVar();
+
+      If(uBlurActive.greaterThan(0.001), () => {
+        const ign = fract(
+          float(52.9829189).mul(fract(dot(screenCoordinate, vec2(0.06711056, 0.00583715))))
+        );
+        const rot = ign.mul(6.2831853);
+        const idx = float(0.0).toVar();
+        // 10-tap golden-angle kernel: inexpensive and smooth with temporal/grain dithering
+        Loop(10, () => {
+          const ang = rot.add(idx.mul(2.3999632));
+          const rad = sqrt(idx.add(0.5).div(10.0));
+          const discOffset = vec2(cos(ang).mul(uInvAspect), sin(ang)).mul(discRadius).mul(rad);
+          const lineOffset = velocity.mul(idx.div(9.0).sub(0.5));
+          const sUV = clamp(screenUV.add(discOffset).add(lineOffset), vec2(0.001, 0.001), vec2(0.999, 0.999));
+          sumCol.addAssign(sceneColor.sample(sUV).rgb);
+          sumW.addAssign(1.0);
+          idx.addAssign(1.0);
+        });
+      });
+
+      return sumCol.div(sumW);
+    })();
 
     // 20-tap interleaved-gradient-jittered multi-scale Contact + Horizon AO (inner tight crevices + outer bank grounding)
     const screenSpaceAO = Fn(() => {
@@ -478,8 +558,9 @@ export class StillwaterEngine {
       const blades = max(pow(max(a0, float(0.0001)), float(150.0)), max(pow(max(a1, float(0.0001)), float(150.0)), pow(max(a2, float(0.0001)), float(150.0))));
       const star = blades.mul(exp(r.mul(-11.0))).mul(0.55);
 
-      // Soft atmospheric scatter bloom (a hard circular halo reads as an artifact, so keep only gentle veil + starburst)
-      const scatter = sunCol.mul(veil.add(star));
+      // Soft atmospheric scatter bloom + subtle cinema-lens anamorphic horizontal streak
+      const streak = exp(abs(pa.y).mul(-82.0)).mul(exp(abs(pa.x).mul(-2.5))).mul(0.18);
+      const scatter = sunCol.mul(veil.add(star)).add(vec3(0.55, 0.78, 1.0).mul(streak));
 
       // Faint internal lens ghosts mirrored along the sun-to-center axis
       const g1d = vec2(screenUV.x.sub(uSunPos.x.add(float(0.5).sub(uSunPos.x).mul(0.38))).mul(aspect), screenUV.y.sub(uSunPos.y.add(float(0.5).sub(uSunPos.y).mul(0.38)))).length();
@@ -506,11 +587,15 @@ export class StillwaterEngine {
       this.activeLoc.sky.bloomThreshold
     );
 
-    const occluded = sceneColor.rgb.mul(screenSpaceAO());
+    const occluded = preFilteredScene.rgb.mul(screenSpaceAO());
     // Subtle warm photographic halation glow strictly on extreme HDR highlights (solar disk & water sparkles)
     const bloomRgb = this.bloomNode.rgb.mul(uBloomMult);
     const halation = bloomRgb.mul(vec3(1.08, 0.94, 0.82)).mul(smoothstep(float(0.35), float(1.3), dot(bloomRgb, vec3(0.2126, 0.7152, 0.0722)))).mul(0.22);
-    const combined = occluded.add(bloomRgb).add(halation).add(volumetricSunRays()).add(lensFlare());
+    const flareColor = lensFlare();
+    // Photographic lens dirt: dusty smudges scatter bloom & flare across the front element
+    const dirt = texture(this.textures.lensDirt, screenUV).rgb;
+    const lensDirtGlow = bloomRgb.mul(dirt).mul(uLensDirt.mul(2.6)).add(flareColor.mul(dirt).mul(uLensDirt.mul(1.8)));
+    const combined = occluded.add(bloomRgb).add(halation).add(volumetricSunRays()).add(flareColor).add(lensDirtGlow);
 
     // Gentle filmic highlight shoulder retains cloud & sun-glint cream detail before ACES
     const rolled = combined.div(combined.mul(0.085).add(1.0));
@@ -628,6 +713,7 @@ export class StillwaterEngine {
 
   private buildLocationScene(loc: LocationConfig): void {
     this.activeLoc = loc;
+    this.resetCameraFxHistory();
     this.sampler = createTerrainSampler(loc);
     this.renderer.toneMappingExposure = loc.sky.exposure;
     this.uSaturation.value = loc.sky.saturation;
@@ -814,10 +900,41 @@ export class StillwaterEngine {
     }, 240);
   }
 
+  /** Reprojects the current camera for depth-aware motion blur and keeps DoF focus tracking the subject. */
+  private updateCameraFx(dt: number): void {
+    if (!this.camera) return;
+    this.camera.updateMatrixWorld();
+    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+    this._currViewProjMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    if (!this._motionHistoryReady) {
+      this._prevViewProjMat.copy(this._currViewProjMat);
+      this._motionHistoryReady = true;
+    }
+    this.uPrevViewProj.value.copy(this._prevViewProjMat);
+    this.uInvViewProj.value.copy(this._currViewProjMat).invert();
+    this._prevViewProjMat.copy(this._currViewProjMat);
+
+    let focus = 12.0;
+    if (this.player?.active) {
+      focus = 11.0;
+    } else if (this.boat) {
+      focus = this.boat.cameraMode === 'helm'
+        ? 18.0
+        : Math.max(3.0, this.camera.position.distanceTo(this.boat.position));
+    }
+    this._focusDistSmoothed += (focus - this._focusDistSmoothed) * Math.min(1, dt * 4.5);
+    this.uFocusDistance.value = this._focusDistSmoothed;
+  }
+
+  private resetCameraFxHistory(): void {
+    this._motionHistoryReady = false;
+  }
+
   cycleCamera(): void {
     if (!this.boat || this.player?.active) return;
     this.soundscape.unlock();
     const mode = this.boat.cycleCameraMode();
+    this.resetCameraFxHistory();
     this.cb.onCameraModeChanged(mode);
   }
 
@@ -831,6 +948,7 @@ export class StillwaterEngine {
       this.uSubmerged.value = 0;
       this.uUnderwaterDepth.value = 0;
       this.uLensWetness.value = 0;
+      this.resetCameraFxHistory();
       this.soundscape.setPlayerAcousticState(0, true);
       this.emitPlayerState();
     } else {
@@ -844,6 +962,7 @@ export class StillwaterEngine {
         this.activeLoc,
         this.elapsedTime
       );
+      this.resetCameraFxHistory();
       if (res.splashed) {
         this.soundscape.playSplash(0.95);
         this.wildlife?.spawnSplash(this.player.position.x, res.waveY, this.player.position.z, 1.15);
@@ -1083,8 +1202,17 @@ export class StillwaterEngine {
     // Map user-friendly 0..1 strength to AMD FidelityFX RCAS lobe (2.0 = off, 0.25 = sharp)
     this.uSharpenLobe.value = 1.85 - Math.max(0, Math.min(1, s.sharpenStrength)) * 1.55;
     this.uFilmGrainToggle.value = s.filmGrainEnabled ? 1.0 : 0.0;
+    // Motion-blur history is handled per-frame in tick() via updateCameraHistory()
     this.uFlareMult.value =
       s.lensFlareEnabled && !this.wireframeMode ? 0.4 + rm.realism * 0.6 : 0.0;
+    this.uLensDirtStrength.value =
+      s.lensDirtEnabled && !this.wireframeMode ? s.lensDirtStrength * (0.45 + rm.realism * 0.55) : 0.0;
+    this.uMotionBlurStrength.value =
+      s.motionBlurEnabled && !this.wireframeMode ? s.motionBlurStrength * (0.55 + rm.realism * 0.45) : 0.0;
+    this.uDofStrength.value =
+      s.dofEnabled && !this.wireframeMode ? s.dofStrength * (0.5 + rm.realism * 0.5) : 0.0;
+    this.uBlurActive.value =
+      this.uMotionBlurStrength.value > 0.001 || this.uDofStrength.value > 0.001 ? 1.0 : 0.0;
 
     // 6. Rebuild RenderPipeline only when AA mode topology changes
     if (!this.isSoftwareGl && this.pipelineAaMode !== s.aaMode) {
@@ -1127,7 +1255,10 @@ export class StillwaterEngine {
       !s.chromaticEnabled &&
       !s.sharpenEnabled &&
       !s.filmGrainEnabled &&
-      !s.lensFlareEnabled
+      !s.lensFlareEnabled &&
+      !s.lensDirtEnabled &&
+      !s.motionBlurEnabled &&
+      !s.dofEnabled
     );
   }
 
@@ -1428,6 +1559,7 @@ export class StillwaterEngine {
 
     this.fpsDisplayMs += (rawFrameMs - this.fpsDisplayMs) * Math.min(0.16, dt * 2.2);
 
+    this.updateCameraFx(dt);
     this.culling.update(this.camera);
     this.renderOnce();
 
