@@ -91,6 +91,15 @@ const WEATHER_CHOICES: Array<{ id: WeatherMode; label: string }> = [
   { id: 'rain', label: 'Rain' },
 ];
 
+const LOCATION_BLURBS: Record<LocationId, string> = {
+  'alpine-lake': 'Mirror-calm granite basin · golden afternoon',
+  'misty-cove': 'Pine-scented fog · still dark water',
+  'dolomite-fjord': 'Pale limestone walls · glacial turquoise dawn',
+  'cypress-bayou': 'Spanish moss and cypress knees · warm haze',
+  'reed-slough': 'Low golden sun over endless reeds',
+  'dusk-lagoon': 'Lotus pads and fireflies · violet dusk',
+};
+
 const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="pt-2.5 pb-1 text-[10px] uppercase tracking-[0.09em] text-[#ebe8e1]/42">
     {children}
@@ -222,12 +231,21 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [hintsFaded, setHintsFaded] = useState(false);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [locationIntroVisible, setLocationIntroVisible] = useState(true);
 
   useEffect(() => {
     setIsTouchDevice('ontouchstart' in window || navigator.maxTouchPoints > 0);
     const timer = window.setTimeout(() => setHintsFaded(true), 7000);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    setLocationIntroVisible(true);
+    const timer = window.setTimeout(() => setLocationIntroVisible(false), 3400);
+    return () => window.clearTimeout(timer);
+  }, [activeLocation]);
+
+  const activeLoc = LOCATIONS.find((l) => l.id === activeLocation) ?? LOCATIONS[0];
 
   return (
     <div
@@ -240,13 +258,14 @@ export const BoatUI: React.FC<BoatUIProps> = ({
         aria-label="Locations"
         className="pointer-events-auto fixed left-6 top-5 flex items-center gap-5 max-w-[calc(100vw-3rem)] overflow-x-auto"
       >
-        {LOCATIONS.map((loc) => {
+        {LOCATIONS.map((loc, index) => {
           const active = loc.id === activeLocation;
           return (
             <button
               key={loc.id}
               type="button"
               onClick={() => onSelectLocation(loc.id)}
+              title={`${loc.name} (${index + 1})`}
               className={`hud-text-shadow relative py-1 text-[13px] tracking-[0.015em] whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-200 ${
                 active
                   ? 'text-[#f6f4ef] font-medium'
@@ -263,6 +282,21 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           );
         })}
       </nav>
+
+      {/* Whisper-quiet location title card that gently appears when arriving somewhere new */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed left-1/2 top-16 -translate-x-1/2 text-center px-6 transition-all duration-1000 ${
+          locationIntroVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'
+        }`}
+      >
+        <div className="hud-text-shadow text-[17px] font-normal tracking-[0.04em] text-[#f6f4ef]/92">
+          {activeLoc.name}
+        </div>
+        <div className="hud-text-shadow mt-0.5 text-[11px] tracking-[0.06em] text-[#e8e5de]/64">
+          {LOCATION_BLURBS[activeLocation]}
+        </div>
+      </div>
 
       {/* Bottom-Left: Discreet tabular speed / swimming / depth readout & fading key hint */}
       <div className="fixed bottom-5 left-6 flex flex-col gap-1">
@@ -285,7 +319,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           }`}
         >
           {playerState.mode === 'boat'
-            ? 'WASD · Drag · C perspective · E step out · P cruise · H'
+            ? `WASD · Drag · C perspective · E step out · P cruise · 1–${LOCATIONS.length} places · H`
             : 'WASD · Drag · Space jump/up · Ctrl dive · Shift fast · E board'}
         </div>
       </div>
@@ -547,6 +581,11 @@ export const BoatUI: React.FC<BoatUIProps> = ({
                     label="Film grain"
                     enabled={effectiveSettings.filmGrainEnabled}
                     onChange={(v) => onChangeSettings({ filmGrainEnabled: v })}
+                  />
+                  <ToggleRow
+                    label="Lens flare"
+                    enabled={effectiveSettings.lensFlareEnabled}
+                    onChange={(v) => onChangeSettings({ lensFlareEnabled: v })}
                   />
 
                   <SectionLabel>Culling</SectionLabel>

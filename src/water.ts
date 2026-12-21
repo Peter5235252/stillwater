@@ -564,7 +564,7 @@ export function createWaterSystem(
   // Keep distant mountain reflections razor-sharp while preserving crisp capillary wobble close to the boat
   const reflDistAtten = float(1.0).div(max(float(1.0), reflViewDist.mul(0.048)));
   const reflWindSlick = sampleWindGust(positionWorld.xz, uTime);
-  const reflDistortScale = uReflDistort.mul(reflDistAtten).mul(mix(float(0.68), float(1.18), reflWindSlick));
+  const reflDistortScale = uReflDistort.mul(reflDistAtten).mul(mix(float(0.68), float(1.18), reflWindSlick)).mul(mix(float(1.0), float(1.65), uWeatherRain));
   const reflUV = screenUV
     .flipX()
     .add(waveNormForRefl.xz.mul(reflDistortScale.mul(2.15)))
@@ -648,11 +648,20 @@ export function createWaterSystem(
     const specSparkle = pow(NdotH, mix(float(1280.0), float(340.0), uRoughness.mul(5.0))).mul(9.2);
     const specCore = pow(NdotH, mix(float(320.0), float(120.0), uRoughness.mul(4.0))).mul(2.15);
     const specSheen = pow(NdotH, float(24.0)).mul(0.28);
+    // Time-varying micro-glitter: individual facet glints twinkle as capillary wavelets tilt in and out of the sun path
+    const twinkleA = vnoise(vec2(wp.x.mul(7.5).add(uTime.mul(2.4)), wp.z.mul(7.5).sub(uTime.mul(1.7))));
+    const twinkleB = vnoise(vec2(wp.x.mul(19.0).sub(uTime.mul(3.1)), wp.z.mul(19.0).add(uTime.mul(2.3))));
+    const twinkle = clamp(twinkleA.mul(0.62).add(twinkleB.mul(0.38)).mul(1.9).sub(0.35), float(0.0), float(1.7));
+    const microGlitter = pow(NdotH, float(2600.0))
+      .mul(24.0)
+      .mul(twinkle)
+      .mul(atmo.realismFactor)
+      .mul(mix(float(0.3), float(1.2), windGust));
     const sunVis = smoothstep(float(0.02), float(0.14), uSunDir.y).mul(sunDirectVis);
     const coreColor = mix(uSunTint.rgb, vec3(1.0, 0.99, 0.96), float(0.5));
     const sheenColor = uSunTint.rgb.mul(vec3(1.06, 0.97, 0.88));
     col.addAssign(
-      coreColor.mul(specSparkle.mul(mix(float(0.66), float(1.44), windGust)).add(specCore))
+      coreColor.mul(specSparkle.mul(mix(float(0.66), float(1.44), windGust)).add(specCore).add(microGlitter))
         .add(sheenColor.mul(specSheen))
         .mul(sunVis)
         .mul(effectiveRefl.add(0.22))

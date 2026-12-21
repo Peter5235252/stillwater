@@ -169,10 +169,31 @@ export default function App() {
         }`}
       />
 
+      {/* Quiet loading state while the WebGPU scene compiles */}
+      {!ready && !error && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center gap-3">
+          <div className="text-[15px] font-medium tracking-[0.32em] text-[#f2f0ec]/80 uppercase">
+            Stillwater
+          </div>
+          <div className="text-[10.5px] tracking-[0.16em] text-[#e8e5de]/45 uppercase">
+            Preparing the water
+          </div>
+        </div>
+      )}
+
       {/* Error fallback (only shown if GPU initialization fails) */}
       {error && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d1214] px-6 text-center">
-          <p className="max-w-md text-sm text-[#e8e5de]/85">{error}</p>
+          <div className="max-w-md">
+            <p className="text-sm text-[#e8e5de]/85">{error}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 border border-[#f2f0ec]/25 px-4 py-1.5 text-[11px] tracking-[0.08em] text-[#f2f0ec]/85 hover:text-[#ffffff] hover:border-[#f2f0ec]/55 cursor-pointer transition-colors"
+            >
+              Reload
+            </button>
+          </div>
         </div>
       )}
 

@@ -136,6 +136,7 @@ export class StillwaterEngine {
   private uSharpenMix = uniform(1.0);
   private uSharpenLobe = uniform(0.72);
   private uFilmGrainToggle = uniform(1.0);
+  private uFlareMult = uniform(1.0);
   private uCamNear = uniform(0.3);
   private uCamFar = uniform(620.0);
   private uInvAspect = uniform(9 / 16);
@@ -378,6 +379,7 @@ export class StillwaterEngine {
     const uSharpenMix = this.uSharpenMix;
     const uSharpenLobe = this.uSharpenLobe;
     const uFilmGrainToggle = this.uFilmGrainToggle;
+    const uFlareMult = this.uFlareMult;
 
     // 20-tap interleaved-gradient-jittered multi-scale Contact + Horizon AO (inner tight crevices + outer bank grounding)
     const screenSpaceAO = Fn(() => {
@@ -451,6 +453,56 @@ export class StillwaterEngine {
       return uRayColor.rgb.mul(min(rayEnergy, float(0.7)));
     });
 
+    // Photographic lens flare: veiling glare, 6-blade aperture starburst, chromatic halo & faint internal ghosts.
+    // Gated by true depth occlusion at the sun's screen position so it never bleeds through terrain.
+    const lensFlare = Fn(() => {
+      const sunUV = clamp(uSunPos, vec2(0.001, 0.001), vec2(0.999, 0.999));
+      const depthAtSun = sceneDepth.sample(sunUV).x;
+      const depthVisible = smoothstep(float(0.9965), float(0.9999), depthAtSun);
+      const vis = uRayVisible.mul(depthVisible).mul(uFlareMult);
+      const aspect = float(1.0).div(max(uInvAspect, float(0.0001)));
+      const p = screenUV.sub(uSunPos);
+      const pa = vec2(p.x.mul(aspect), p.y);
+      const r = pa.length();
+      const n = pa.div(max(r, float(0.0001)));
+      const sunCol = uRayColor.rgb;
+
+      // Warm veiling glare lifting the frame near the sun
+      const veil = exp(r.mul(-4.4)).mul(0.13).add(exp(r.mul(-1.7)).mul(0.028));
+
+      // 6-blade aperture starburst from three symmetric blade axes
+      const a0 = abs(n.x);
+      const a1 = abs(n.x.mul(0.5).add(n.y.mul(0.8660254)));
+      const a2 = abs(n.x.mul(-0.5).add(n.y.mul(0.8660254)));
+      const blades = max(pow(max(a0, float(0.0001)), float(150.0)), max(pow(max(a1, float(0.0001)), float(150.0)), pow(max(a2, float(0.0001)), float(150.0))));
+      const star = blades.mul(exp(r.mul(-11.0))).mul(0.55);
+
+      // Faint chromatic halo ring around the sun
+      const haloR = exp(abs(r.sub(0.17)).mul(-34.0));
+      const haloG = exp(abs(r.sub(0.176)).mul(-34.0));
+      const haloB = exp(abs(r.sub(0.183)).mul(-34.0));
+      const halo = vec3(haloR, haloG, haloB).mul(0.1);
+
+      const scatter = sunCol.mul(veil.add(star)).add(vec3(haloR, haloG, haloB).mul(vec3(1.0, 0.96, 0.9)).mul(0.14));
+
+      // Faint internal lens ghosts mirrored along the sun-to-center axis
+      const g1d = vec2(screenUV.x.sub(uSunPos.x.add(float(0.5).sub(uSunPos.x).mul(0.38))).mul(aspect), screenUV.y.sub(uSunPos.y.add(float(0.5).sub(uSunPos.y).mul(0.38)))).length();
+      const g1 = float(1.0).sub(smoothstep(float(0.0), float(0.034), g1d));
+      const g2d = vec2(screenUV.x.sub(uSunPos.x.add(float(0.5).sub(uSunPos.x).mul(0.72))).mul(aspect), screenUV.y.sub(uSunPos.y.add(float(0.5).sub(uSunPos.y).mul(0.72)))).length();
+      const g2 = float(1.0).sub(smoothstep(float(0.0), float(0.062), g2d));
+      const g3d = vec2(screenUV.x.sub(uSunPos.x.add(float(0.5).sub(uSunPos.x).mul(1.18))).mul(aspect), screenUV.y.sub(uSunPos.y.add(float(0.5).sub(uSunPos.y).mul(1.18)))).length();
+      const g3 = float(1.0).sub(smoothstep(float(0.0), float(0.085), g3d));
+      const g4d = vec2(screenUV.x.sub(uSunPos.x.add(float(0.5).sub(uSunPos.x).mul(1.62))).mul(aspect), screenUV.y.sub(uSunPos.y.add(float(0.5).sub(uSunPos.y).mul(1.62)))).length();
+      const g4 = float(1.0).sub(smoothstep(float(0.0), float(0.028), g4d));
+      const ghosts = uRayColor.rgb.mul(vec3(1.0, 0.86, 0.68)).mul(g1.mul(0.055))
+        .add(uRayColor.rgb.mul(vec3(0.72, 0.9, 1.0)).mul(g2.mul(0.03)))
+        .add(uRayColor.rgb.mul(vec3(1.0, 0.78, 0.62)).mul(g3.mul(0.018)))
+        .add(uRayColor.rgb.mul(vec3(0.82, 0.95, 1.0)).mul(g4.mul(0.04)));
+
+      const total = scatter.add(ghosts).mul(vis);
+      return vec3(min(total.x, float(0.75)), min(total.y, float(0.75)), min(total.z, float(0.75)));
+    });
+
     this.bloomNode = bloom(
       sceneColor,
       this.activeLoc.sky.bloomStrength * (this.graphicsSettings.bloomEnabled ? this.graphicsSettings.bloomStrength : 0.0),
@@ -462,7 +514,7 @@ export class StillwaterEngine {
     // Subtle warm photographic halation glow strictly on extreme HDR highlights (solar disk & water sparkles)
     const bloomRgb = this.bloomNode.rgb.mul(uBloomMult);
     const halation = bloomRgb.mul(vec3(1.08, 0.94, 0.82)).mul(smoothstep(float(0.35), float(1.3), dot(bloomRgb, vec3(0.2126, 0.7152, 0.0722)))).mul(0.22);
-    const combined = occluded.add(bloomRgb).add(halation).add(volumetricSunRays());
+    const combined = occluded.add(bloomRgb).add(halation).add(volumetricSunRays()).add(lensFlare());
 
     // Gentle filmic highlight shoulder retains cloud & sun-glint cream detail before ACES
     const rolled = combined.div(combined.mul(0.085).add(1.0));
@@ -1026,6 +1078,8 @@ export class StillwaterEngine {
     // Map user-friendly 0..1 strength to AMD FidelityFX RCAS lobe (2.0 = off, 0.25 = sharp)
     this.uSharpenLobe.value = 1.85 - Math.max(0, Math.min(1, s.sharpenStrength)) * 1.55;
     this.uFilmGrainToggle.value = s.filmGrainEnabled ? 1.0 : 0.0;
+    this.uFlareMult.value =
+      s.lensFlareEnabled && !this.wireframeMode ? 0.4 + rm.realism * 0.6 : 0.0;
 
     // 6. Rebuild RenderPipeline only when AA mode topology changes
     if (!this.isSoftwareGl && this.pipelineAaMode !== s.aaMode) {
@@ -1067,7 +1121,8 @@ export class StillwaterEngine {
       !s.bloomEnabled &&
       !s.chromaticEnabled &&
       !s.sharpenEnabled &&
-      !s.filmGrainEnabled
+      !s.filmGrainEnabled &&
+      !s.lensFlareEnabled
     );
   }
 
@@ -1413,6 +1468,14 @@ export class StillwaterEngine {
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.soundscape.unlock();
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    const digitMatch = /^Digit([1-9])$/.exec(e.code);
+    if (digitMatch) {
+      const idx = Number(digitMatch[1]) - 1;
+      if (idx >= 0 && idx < LOCATIONS.length) {
+        this.switchLocation(LOCATIONS[idx].id);
+      }
+      return;
+    }
     switch (e.code) {
       case 'KeyW':
       case 'ArrowUp':
@@ -1466,18 +1529,6 @@ export class StillwaterEngine {
         break;
       case 'KeyH':
         this.cb.onHudToggle();
-        break;
-      case 'Digit1':
-        this.switchLocation(LOCATIONS[0].id);
-        break;
-      case 'Digit2':
-        this.switchLocation(LOCATIONS[1].id);
-        break;
-      case 'Digit3':
-        this.switchLocation(LOCATIONS[2].id);
-        break;
-      case 'Digit4':
-        this.switchLocation(LOCATIONS[3].id);
         break;
     }
   };

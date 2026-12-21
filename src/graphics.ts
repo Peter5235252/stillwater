@@ -38,6 +38,7 @@ export interface GraphicsSettings {
   chromaticEnabled: boolean;
   chromaticStrength: number; // 0.0 .. 0.3
   filmGrainEnabled: boolean;
+  lensFlareEnabled: boolean;
   waterCausticsEnabled: boolean;
   lodQuality: LodQuality;
   frustumCulling: boolean;
@@ -99,6 +100,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticEnabled: false,
     chromaticStrength: 0.06,
     filmGrainEnabled: true,
+    lensFlareEnabled: true,
     waterCausticsEnabled: true,
     lodQuality: 'low',
     frustumCulling: true,
@@ -124,6 +126,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticEnabled: true,
     chromaticStrength: 0.08,
     filmGrainEnabled: true,
+    lensFlareEnabled: true,
     waterCausticsEnabled: true,
     lodQuality: 'medium',
     frustumCulling: true,
@@ -149,6 +152,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticEnabled: true,
     chromaticStrength: 0.11,
     filmGrainEnabled: true,
+    lensFlareEnabled: true,
     waterCausticsEnabled: true,
     lodQuality: 'high',
     frustumCulling: true,
@@ -174,6 +178,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     chromaticEnabled: true,
     chromaticStrength: 0.1,
     filmGrainEnabled: true,
+    lensFlareEnabled: true,
     waterCausticsEnabled: true,
     lodQuality: 'ultra',
     frustumCulling: true,

@@ -55,6 +55,24 @@ export function getAtmospherePreset(loc: LocationConfig): AtmospherePreset {
         rayStrength: 0.18,
         rayDensity: 0.76,
       };
+    case 'dolomite-fjord':
+      return {
+        heightDensity: 0.0068,
+        heightFalloff: 0.13,
+        scatterStrength: 0.4,
+        scatterPower: 7.0,
+        rayStrength: 0.3,
+        rayDensity: 0.88,
+      };
+    case 'dusk-lagoon':
+      return {
+        heightDensity: 0.017,
+        heightFalloff: 0.14,
+        scatterStrength: 0.86,
+        scatterPower: 4.6,
+        rayStrength: 0.42,
+        rayDensity: 0.92,
+      };
     case 'cypress-bayou':
       return {
         heightDensity: 0.019,

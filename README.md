@@ -1,0 +1,79 @@
+# Stillwater
+
+A photorealistic, interactive WebGPU boat-riding experience across selectable alpine lakes and southern swamps, built with Three.js (`three/webgpu` + TSL), React 19, Tailwind CSS 4, and Vite.
+
+## Highlights
+
+- **WebGPU renderer with automatic WebGL2 fallback**, ACES filmic tone mapping, and a custom TSL post-processing pipeline (bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, lens flare, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, film grain).
+- **Physically based water**: Gerstner swell, planar reflections with wind-slick distortion, Beer-Lambert depth absorption, subsurface crest scattering, caustics, shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
+- **Procedural nature**: heightfield terrain with triplanar materials, forests, cypress knees, Spanish moss, reeds, lily pads, boulders, driftwood, wildlife, weather moods, and a fully procedural soundscape.
+- **Six locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, and Dusk Lotus Lagoon.
+- **Adaptive performance**: hardware tier detection, Auto quality controller targeting 30/45/60 fps, quality presets, live culling/LOD stats, and a detailed Advanced panel.
+
+## Requirements
+
+- [Bun](https://bun.sh/) (recommended; the repo ships `bun.lock`) or Node.js 20+
+- A WebGPU-capable browser — **Helium** is the recommended and tested browser. On Linux, if WebGPU does not activate by default, launch Helium with `--enable-unsafe-webgpu` or enable it in `chrome://flags`.
+
+## Getting started
+
+```sh
+bun install
+bun run dev          # http://localhost:3000
+# or let Vite open Helium automatically:
+bun run dev:helium
+```
+
+Then open <http://localhost:3000> in Helium. If WebGPU is unavailable the app automatically falls back to WebGL2.
+
+```sh
+bun run lint         # TypeScript check (tsc --noEmit)
+bun run build        # production build in dist/
+bun run preview      # serve the production build on port 4173
+```
+
+## Controls
+
+| Input | Boat | On foot / swimming |
+| --- | --- | --- |
+| `W A S D` / arrows | Throttle, reverse, steer | Move |
+| Mouse drag | Orbit camera | Look around |
+| `Space` | Brake | Jump / swim up |
+| `Ctrl` | — | Dive |
+| `Shift` | — | Sprint |
+| `Q` / `C` | — | Dive / toggle camera |
+| `E` | Step out of the boat | Board boat |
+| `C` | Cycle camera (first-person / chase / free) | — |
+| `P` | Autopilot cruise | — |
+| `M` | Mute | Mute |
+| `H` | Toggle HUD | Toggle HUD |
+| `1`–`6` | Switch location | Switch location |
+
+Additional controls (weather, sun angle, quality, lens flare toggle, etc.) live in the settings panel at the bottom-right.
+
+## Project layout
+
+```
+src/
+  main.ts          renderer, render pipeline, input, engine loop
+  App.tsx          React shell
+  ui.tsx           HUD and settings panel
+  locations.ts     declarative location definitions (terrain, water, sky, flora, audio)
+  water.ts         water geometry, TSL water optics, wake simulator, planar reflection
+  sky.ts           procedural sky dome, clouds, sun, shadows, PMREM environment
+  atmosphere.ts    volumetric height fog, Mie scattering, cloud shadows
+  terrain.ts       terrain heightfield, materials, boulders, driftwood
+  vegetation.ts    trees, reeds, lily pads, moss, mist
+  textures.ts      procedural texture library
+  wildlife.ts      birds, waterfowl, fireflies, fish
+  weather.ts       fog / rain system
+  audio.ts         procedural WebAudio soundscape
+  boat.ts          boat physics, model, camera modes
+  player.ts        on-foot / swimming / diving controller
+  graphics.ts      presets, hardware detection, Auto quality controller
+  culling.ts       frustum / occlusion culling and LOD management
+```
+
+## Adding a location
+
+Locations are declarative entries in `LOCATIONS` in `src/locations.ts` (water, sky, terrain palette, vegetation recipe, audio profile). Add the id to `LocationId`, give it an atmosphere preset in `src/atmosphere.ts` and an audio mix in `src/audio.ts`; the number-key shortcuts and navigation update automatically from the `LOCATIONS` array.

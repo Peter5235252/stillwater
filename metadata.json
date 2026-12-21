@@ -1,6 +1,0 @@
-{
-  "name": "Stillwater",
-  "description": "Photorealistic interactive WebGPU boat riding experience across selectable alpine lake and southern swamp environments with TSL water optics, planar reflections, and procedural nature.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

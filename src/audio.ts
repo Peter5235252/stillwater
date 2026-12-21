@@ -206,6 +206,36 @@ export class SoundscapeEngine {
           echoWet: 0.42,
           shoreBaseGain: 0.038,
         };
+      case 'dolomite-fjord':
+        return {
+          windLowFreq: 290,
+          windLowGain: 0.125,
+          windHighFreq: 1780,
+          windHighQ: 1.3,
+          windHighGain: 0.07,
+          cicadaFreq: 4050,
+          cicadaGain: 0.0,
+          cricketFreq: 5100,
+          cricketRate: 15,
+          cricketGain: 0.0,
+          echoWet: 0.38,
+          shoreBaseGain: 0.07,
+        };
+      case 'dusk-lagoon':
+        return {
+          windLowFreq: 200,
+          windLowGain: 0.06,
+          windHighFreq: 980,
+          windHighQ: 1.0,
+          windHighGain: 0.045,
+          cicadaFreq: 4100,
+          cicadaGain: 0.055,
+          cricketFreq: 5150,
+          cricketRate: 24,
+          cricketGain: 0.078,
+          echoWet: 0.34,
+          shoreBaseGain: 0.022,
+        };
       case 'cypress-bayou':
         return {
           windLowFreq: 215,
@@ -1519,6 +1549,16 @@ export class SoundscapeEngine {
           else if (r < 0.8) this.playHermitThrush();
           else this.playWoodpeckerKnock();
           break;
+        case 'dolomite-fjord':
+          if (r < 0.48) this.playLoonWail(false);
+          else if (r < 0.78) this.playHermitThrush();
+          else this.playDistantHawk();
+          break;
+        case 'dusk-lagoon':
+          if (r < 0.46) this.playBarredOwl();
+          else if (r < 0.74) this.playBullfrog();
+          else this.playTreefrog();
+          break;
         case 'cypress-bayou':
           if (r < 0.52) this.playBullfrog();
           else if (r < 0.8) this.playBarredOwl();
@@ -1546,6 +1586,14 @@ export class SoundscapeEngine {
           if (r < 0.6) this.playHermitThrush();
           else this.playWoodpeckerKnock();
           break;
+        case 'dolomite-fjord':
+          if (r < 0.6) this.playChickadee();
+          else this.playHermitThrush();
+          break;
+        case 'dusk-lagoon':
+          if (r < 0.6) this.playTreefrog();
+          else this.playKatydidBurst();
+          break;
         case 'cypress-bayou':
           if (r < 0.55) this.playTreefrog();
           else this.playKatydidBurst();
@@ -1566,7 +1614,7 @@ export class SoundscapeEngine {
         : 3.6 + Math.random() * 6.5;
       if (this.locationId === 'misty-cove') {
         this.playWaterDrip();
-      } else if (this.locationId === 'cypress-bayou' || this.locationId === 'reed-slough') {
+      } else if (this.locationId === 'cypress-bayou' || this.locationId === 'reed-slough' || this.locationId === 'dusk-lagoon') {
         if (!this.externalFishSync && Math.random() < 0.52) this.playSurfacePlop();
         else if (this.locationId === 'reed-slough') this.playSpringPeeper();
       } else if (!this.externalFishSync && Math.random() < 0.35) {
