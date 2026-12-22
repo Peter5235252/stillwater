@@ -146,6 +146,7 @@ export interface EngineCallbacks {
   onPhotoState: (state: PhotoHudState) => void;
   onPhotoCapture: (name: string, note: string) => void;
   onPointerLockChanged: (locked: boolean) => void;
+  onPauseChanged: (paused: boolean) => void;
   onError: (msg: string) => void;
 }
 
@@ -315,6 +316,12 @@ export class StillwaterEngine {
   private fpsDisplayMs = 16.67;
   private transitioning = false;
   private disposed = false;
+  // Pause / pointer-lock capture state
+  private externalPaused = true;
+  private lockPaused = false;
+  private lastEmittedPaused = true;
+  private hadPointerLock = false;
+  private suppressNextLockPause = false;
 
   constructor(
     container: HTMLElement,
@@ -1112,6 +1119,62 @@ export class StillwaterEngine {
       this.sky = null;
     }
     this.obstacles = [];
+  }
+
+  /** Pause input + simulation when a UI modal (mode select, settings, journal, album) is open. */
+  setExternalPaused(paused: boolean): void {
+    if (this.externalPaused === paused) return;
+    this.externalPaused = paused;
+    this.syncPausedState();
+  }
+
+  isPaused(): boolean {
+    return this.externalPaused || this.lockPaused;
+  }
+
+  private clearHeldInputs(): void {
+    this.input.forward = false;
+    this.input.backward = false;
+    this.input.left = false;
+    this.input.right = false;
+    this.input.brake = false;
+    this.input.touchThrottle = 0;
+    this.input.touchSteer = 0;
+    this.playerInput.forward = false;
+    this.playerInput.backward = false;
+    this.playerInput.left = false;
+    this.playerInput.right = false;
+    this.playerInput.jump = false;
+    this.playerInput.dive = false;
+    this.playerInput.sprint = false;
+    this.playerInput.touchThrottle = 0;
+    this.playerInput.touchSteer = 0;
+  }
+
+  private syncPausedState(): void {
+    const paused = this.isPaused();
+    if (paused) this.clearHeldInputs();
+    this.lastTimestamp = performance.now();
+    if (paused !== this.lastEmittedPaused) {
+      this.lastEmittedPaused = paused;
+      this.cb.onPauseChanged(paused);
+    }
+  }
+
+  /** Clears a pointer-lock pause and asks the browser to re-capture the mouse (call from a user gesture). */
+  resumeFromPause(): void {
+    this.soundscape.unlock();
+    if (this.lockPaused) {
+      this.lockPaused = false;
+      this.syncPausedState();
+    }
+    this.requestPointerLock();
+  }
+
+  private isUiTarget(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el || typeof el.closest !== 'function') return false;
+    return Boolean(el.closest('input, textarea, select, button, a, [contenteditable="true"]'));
   }
 
   switchLocation(id: LocationId): void {
@@ -2036,6 +2099,13 @@ export class StillwaterEngine {
   private tick = (now: number): void => {
     if (this.disposed) return;
 
+    if (this.isPaused()) {
+      this.lastTimestamp = now;
+      if (this.scene && this.camera) this.renderOnce();
+      this.frameId = requestAnimationFrame(this.tick);
+      return;
+    }
+
     const rawFrameMs = Math.max(4, Math.min(250, now - this.lastTimestamp || 16.67));
     const dt = Math.min(0.05, Math.max(0.001, rawFrameMs * 0.001));
     this.lastTimestamp = now;
@@ -2352,8 +2422,17 @@ export class StillwaterEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.isPaused() || this.isUiTarget(e.target)) return;
     this.soundscape.unlock();
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.code === 'Escape') {
+      // While pointer-locked the browser exits pointer lock itself (handled in pointerlockchange).
+      if (!this.isPointerLocked()) {
+        e.preventDefault();
+        this.lockPaused = !this.lockPaused;
+        this.syncPausedState();
+      }
+      return;
+    }
     const digitMatch = /^Digit([1-9])$/.exec(e.code);
     if (digitMatch) {
       const idx = Number(digitMatch[1]) - 1;
@@ -2401,11 +2480,7 @@ export class StillwaterEngine {
         this.toggleExitBoat();
         break;
       case 'KeyC':
-        if (this.player?.active) {
-          this.playerInput.dive = true;
-        } else {
-          this.cycleCamera();
-        }
+        this.cycleCamera();
         break;
       case 'KeyM':
         this.toggleMute();
@@ -2468,9 +2543,6 @@ export class StillwaterEngine {
       case 'KeyQ':
         this.playerInput.dive = false;
         break;
-      case 'KeyC':
-        this.playerInput.dive = false;
-        break;
     }
   };
 
@@ -2478,7 +2550,7 @@ export class StillwaterEngine {
     return Boolean(this.renderer?.domElement && document.pointerLockElement === this.renderer.domElement);
   }
 
-  private requestPointerLock(): void {
+  requestPointerLock(): void {
     const dom = this.renderer?.domElement;
     if (!dom || typeof dom.requestPointerLock !== 'function' || this.isPointerLocked()) return;
     this.soundscape.unlock();
@@ -2496,8 +2568,13 @@ export class StillwaterEngine {
 
   private togglePointerLock(): void {
     if (this.isPointerLocked()) {
+      // L is an intentional cursor release (not ESC pause): keep the world running with drag look.
+      this.suppressNextLockPause = true;
       document.exitPointerLock();
     } else {
+      this.soundscape.unlock();
+      this.lockPaused = false;
+      this.syncPausedState();
       this.requestPointerLock();
     }
   }
@@ -2505,6 +2582,20 @@ export class StillwaterEngine {
   private handlePointerLockChange = (): void => {
     const locked = this.isPointerLocked();
     this.dragging = false;
+    if (locked) {
+      this.hadPointerLock = true;
+      this.suppressNextLockPause = false;
+      if (this.lockPaused) {
+        this.lockPaused = false;
+        this.syncPausedState();
+      }
+    } else if (this.suppressNextLockPause) {
+      this.suppressNextLockPause = false;
+    } else if (this.hadPointerLock && !this.transitioning && !this.externalPaused) {
+      // ESC (or losing capture) pauses the simulation and shows the resume overlay.
+      this.lockPaused = true;
+      this.syncPausedState();
+    }
     this.cb.onPointerLockChanged(locked);
   };
 
@@ -2519,6 +2610,8 @@ export class StillwaterEngine {
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.soundscape.unlock();
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) active.blur();
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     // Mouse click on the 3D view captures the cursor; touch devices keep drag-to-look
     if (e.pointerType === 'mouse' && !this.isPointerLocked()) {
@@ -2574,7 +2667,6 @@ export class StillwaterEngine {
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
-    window.clearTimeout(this.frameId);
 
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;

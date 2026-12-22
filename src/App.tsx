@@ -75,6 +75,8 @@ export default function App() {
   const [hudVisible, setHudVisible] = useState(true);
   const [fading, setFading] = useState(false);
   const [pointerLocked, setPointerLocked] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [uiModalOpen, setUiModalOpen] = useState(false);
   const [exploration, setExploration] = useState<ExplorationHudState>({
     discovered: 0,
     total: 0,
@@ -117,10 +119,12 @@ export default function App() {
   useEffect(() => {
     if (gameMode !== null || !ready || error) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Digit1') {
+      if (e.code === 'Digit1' || e.code === 'Numpad1') {
+        e.preventDefault();
         engineRef.current?.setGameMode('exploration');
         setGameMode('exploration');
-      } else if (e.code === 'Digit2') {
+      } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
+        e.preventDefault();
         engineRef.current?.setGameMode('objective');
         setGameMode('objective');
       }
@@ -137,6 +141,11 @@ export default function App() {
       targetFps: effectiveSettings.targetFps,
     });
   }, [graphicsPreset, effectiveSettings]);
+
+  // Pause simulation while the start overlay or any UI modal (settings, journal, album) is open
+  useEffect(() => {
+    engineRef.current?.setExternalPaused(gameMode === null || uiModalOpen);
+  }, [gameMode, uiModalOpen, ready]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -181,6 +190,7 @@ export default function App() {
           setToast({ heading: 'Field photograph', name, subtitle: note, key: Date.now() });
         },
         onPointerLockChanged: (locked) => setPointerLocked(locked),
+        onPauseChanged: (isPaused) => setPaused(isPaused),
         onError: (msg) => setError(msg),
       },
       initial.preset,
@@ -265,6 +275,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => beginMode('exploration')}
+                onMouseDown={(e) => e.preventDefault()}
                 className="group cursor-pointer border border-[#f2f0ec]/16 bg-[#101619]/70 px-5 py-4 text-left transition-colors hover:border-[#f2f0ec]/45 hover:bg-[#151d20]/80"
               >
                 <div className="flex items-center justify-between">
@@ -281,6 +292,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => beginMode('objective')}
+                onMouseDown={(e) => e.preventDefault()}
                 className="group cursor-pointer border border-[#f2f0ec]/16 bg-[#101619]/70 px-5 py-4 text-left transition-colors hover:border-[#f2f0ec]/45 hover:bg-[#151d20]/80"
               >
                 <div className="flex items-center justify-between">
@@ -300,6 +312,24 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ESC / pointer-lock pause overlay */}
+      {ready && !error && gameMode !== null && paused && !uiModalOpen && (
+        <button
+          type="button"
+          onClick={() => engineRef.current?.resumeFromPause()}
+          className="fixed inset-0 z-30 flex w-full cursor-pointer flex-col items-center justify-center gap-2 bg-[#090e10]/58 px-6 text-center backdrop-blur-[2px]"
+        >
+          <span className="text-[11px] uppercase tracking-[0.34em] text-[#e8e5de]/55">Stillwater</span>
+          <span className="text-[24px] font-normal tracking-[0.04em] text-[#f6f4ef]">Paused</span>
+          <span className="mt-1 text-[11.5px] tracking-[0.04em] text-[#e8e5de]/62">
+            Click anywhere to resume · ESC pauses
+          </span>
+          <span className="mt-4 border border-[#f2f0ec]/25 px-4 py-1.5 text-[10.5px] uppercase tracking-[0.16em] text-[#f2f0ec]/85">
+            Resume
+          </span>
+        </button>
       )}
 
       {photoFlashKey > 0 && (
@@ -372,6 +402,8 @@ export default function App() {
             setGameMode(null);
           }}
           photoState={photoState}
+          paused={paused}
+          onUiModalChange={setUiModalOpen}
         />
       )}
     </div>

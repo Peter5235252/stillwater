@@ -57,6 +57,8 @@ export interface BoatUIProps {
   onTrackObjective: (id: string) => void;
   onChangeMode: () => void;
   photoState: PhotoHudState;
+  paused: boolean;
+  onUiModalChange: (open: boolean) => void;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -248,6 +250,8 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   onTrackObjective,
   onChangeMode,
   photoState,
+  paused,
+  onUiModalChange,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -262,6 +266,14 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   }, []);
 
   useEffect(() => {
+    onUiModalChange(settingsOpen);
+  }, [settingsOpen, onUiModalChange]);
+
+  useEffect(() => {
+    return () => onUiModalChange(false);
+  }, [onUiModalChange]);
+
+  useEffect(() => {
     setLocationIntroVisible(true);
     const timer = window.setTimeout(() => setLocationIntroVisible(false), 3400);
     return () => window.clearTimeout(timer);
@@ -271,6 +283,10 @@ export const BoatUI: React.FC<BoatUIProps> = ({
 
   return (
     <div
+      onMouseDown={(e) => {
+        // Keep keyboard shortcuts (Space jump/brake) from re-triggering a focused HUD button.
+        if ((e.target as HTMLElement).closest('button')) e.preventDefault();
+      }}
       className={`pointer-events-none fixed inset-0 z-20 transition-opacity duration-500 ${
         hudVisible ? 'opacity-100' : 'opacity-0'
       }`}
@@ -489,6 +505,13 @@ export const BoatUI: React.FC<BoatUIProps> = ({
           {LOCATION_BLURBS[activeLocation]}
         </div>
       </div>
+
+      {/* Mouse capture / pause state hint */}
+      {!paused && !pointerLocked && !isTouchDevice && !settingsOpen && (
+        <div className="pointer-events-none fixed bottom-20 left-1/2 z-20 -translate-x-1/2 border border-[#f2f0ec]/14 bg-[#101619]/58 px-4 py-1.5 text-center text-[10.5px] tracking-[0.08em] text-[#e8e5de]/72 backdrop-blur-[2px] hud-text-shadow">
+          Click to capture mouse · ESC to pause
+        </div>
+      )}
 
       {/* Bottom-Left: Discreet tabular speed / swimming / depth readout & fading key hint */}
       <div className="fixed bottom-5 left-6 flex flex-col gap-1">

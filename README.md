@@ -46,23 +46,24 @@ bun run preview      # serve the production build on port 4173
 | Input | Boat | On foot / swimming |
 | --- | --- | --- |
 | `W A S D` / arrows | Throttle, reverse, steer | Walk / climb / swim |
-| `Z` / `F` / `B` | `Z` field camera zoom, `F` photograph framed wildlife | Same; `B` builds/rests at camp when in Objective mode |
-| Click canvas / `L` | Capture mouse for camera look (pointer lock); `L` releases/relocks the cursor | Same |
-| Mouse drag | Fallback camera look when cursor is free (also touch look) | Same |
+| Mouse | Look (click canvas to capture, `L` releases/relocks, `Esc` pauses) | Same |
+| `Z` / `F` / `V` | Field camera zoom, photograph framed wildlife, open photo album | Same |
+| `N` / `G` | Open trail-notes journal / photo album | Same |
+| `B` | — | Build/rest at camp in Objective mode |
 | `Space` | Brake | Jump on land / pull up while climbing / swim up underwater |
-| `Ctrl` | — | Dive underwater |
+| `Ctrl` / `Q` | — | Dive underwater |
 | `Shift` | — | Sprint / quick-climb / fast swim |
-| `Q` / `C` | — | Dive / toggle camera |
-| `E` | Go ashore near a bank, otherwise Swim | Board boat when close |
-
-Steep rock faces ahead switch you into Climbing automatically while you have stamina. Watch the top-right HUD for the nearest undiscovered landmark and arrow bearing; walking, swimming, climbing, or boating near one discovers it.
 | `C` | Cycle camera (first-person / chase / free) | — |
+| `E` | Go ashore near a bank, otherwise Swim | Board boat when close |
 | `P` | Autopilot cruise | — |
 | `M` | Mute | Mute |
 | `H` | Toggle HUD | Toggle HUD |
-| `1`–`9` | Switch location (all ten are in the top bar) | Switch location |
+| `1`–`9` | Switch location | Switch location |
+| `Esc` | Pause / resume (click to recapture the mouse) | Same |
 
-Additional controls (weather, sun angle, quality, lens flare toggle, etc.) live in the settings panel at the bottom-right.
+**Gamepad (standard mapping):** left stick / D-pad move or steer, right stick look, `RT`/`LT` throttle, `A` jump or brake, `B` dive, `X` go ashore / board boat, `Y` field camera zoom, `RB` photograph, `LB` sprint / fast climb, `Back` cycle camera, `Start` pause/resume.
+
+Additional controls (weather, real-time weather toggle, sun angle, quality, lens flare toggle, etc.) live in the settings panel at the bottom-right.
 
 ## Project layout
 
