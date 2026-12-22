@@ -5,7 +5,11 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  // GitHub Pages project sites live under /<repo>/ (e.g. /stillwater/).
+  // Local dev/preview keeps serving from the root; CI can override with BASE_PATH.
+  const base = process.env.BASE_PATH ?? (process.env.GITHUB_ACTIONS ? '/stillwater/' : '/');
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
