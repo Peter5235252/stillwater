@@ -1,6 +1,6 @@
 import { LocationConfig, LocationId, TerrainSampler, mulberry32 } from './locations';
-import { Landmark } from './exploration';
-import { Obstacle } from './boat';
+import type { Landmark } from './exploration';
+import type { Obstacle } from './boat';
 
 export interface TrailNoteDef {
   id: string;

@@ -12,6 +12,10 @@ A photorealistic open-world exploration game across selectable alpine lakes, sno
   - **Exploration** — pure free-roam with landmark discovery and wildlife watching.
   - **Objective** — an **Expedition Journal** with six objectives per environment: climb the summit, photograph local wildlife, chart the deep water, find the grove, chart every landmark, and **make camp** by scavenging 3 driftwood, 2 camp stones and 1 dry tinder around the trailhead, then pressing `B` at the camp clearing to build a flickering campfire (press `B` again to rest and restore stamina/breath).
 - **Field camera & wildlife**: zoom with `Z` for a 4× viewfinder, frame wildlife and press `F` to photograph it. Expanded wildlife includes **White-tailed Deer**, **Mountain Goats**, **Great Blue Herons**, **Great Egrets**, loons, mallards, hawks, dragonflies and fireflies; land animals graze and flee when approached.
+- **Photo album** (`V`): every capture — framed wildlife or a landscape shot — is saved to a persistent local album (up to 12 JPEG thumbnails in `localStorage`), with a full-size viewer, download, delete and clear controls.
+- **Collectible trail notes** (`N`): 40 hand-written notes (4 per location) appear as glowing pages near shorelines, groves and high ground. Walk close to collect one, read it in the paper-style reader, and revisit collected notes in the journal.
+- **Real-time weather**: optional live conditions from Open-Meteo for each location's real-world reference coordinates, refreshed every 10 minutes, mapped onto the renderer's weather moods (clear, overcast, fog, rain, snow) and shown with temperature, wind and cloud cover. Falls back to manual weather controls when offline or disabled.
+- **Gamepad & pause flow**: standard-mapping controller support (sticks, triggers, face buttons, Start to pause) plus a clear "Click to capture mouse · ESC to pause" state and a click-to-resume pause overlay. Gameplay input is paused while overlays or menus are open.
 - **Open-world on-foot exploration**: every location starts on **dry ground at a cleared scenic shoreline trailhead**, with the boat moored a few steps offshore ready to board and an unobstructed view across the water. Walk along banks, through forests and up mountains; the HUD tracks **landmarks** (summit, deep basin, shoreline, grove) with a compass waypoint and discovery toasts saved between sessions.
 - **Grounded movement & surface-aware footsteps**: stride-synced head bob and lateral weight shift; layered procedural footsteps for **grass, soil, gravel, rock, snow, mud, shallow water and timber** (weight thud + surface texture + stereo left/right alternation); heavier landings with gear rattle, jump push-off scuffs, granite climbing grips, quiet exertion breathing, and continuous jacket rustle, wading wash and swim-drag beds.
 - **Mountain climbing & stamina**: hiking uphill slows with slope; steep rock faces automatically switch into a dedicated **Climbing** mode with hand-over-hand sway and pull-ups. Sprinting, fast swimming and climbing drain a stamina meter, which recovers while resting or walking.
@@ -23,6 +27,7 @@ A photorealistic open-world exploration game across selectable alpine lakes, sno
 
 - [Bun](https://bun.sh/) (recommended; the repo ships `bun.lock`) or Node.js 20+
 - A **WebGPU-capable browser** — **Helium** is recommended and tested. WebGL2 is not supported and there is no fallback backend. On Linux, if WebGPU does not activate by default, launch Helium with `--enable-unsafe-webgpu` or enable it in `chrome://flags`.
+- Internet access is optional: real-time weather uses the keyless Open-Meteo API (`https://api.open-meteo.com`) and the game falls back to manual weather controls if the request fails. Photos, trail notes, landmarks, objectives and graphics settings are stored locally in your browser.
 
 ## Getting started
 
@@ -37,6 +42,7 @@ Then open <http://localhost:3000> in Helium. If WebGPU is unavailable, Stillwate
 
 ```sh
 bun run lint         # TypeScript check (tsc --noEmit)
+bun run test         # Bun unit tests (gamepad, live weather, trail notes)
 bun run build        # production build in dist/
 bun run preview      # serve the production build on port 4173
 ```
@@ -47,8 +53,8 @@ bun run preview      # serve the production build on port 4173
 | --- | --- | --- |
 | `W A S D` / arrows | Throttle, reverse, steer | Walk / climb / swim |
 | Mouse | Look (click canvas to capture, `L` releases/relocks, `Esc` pauses) | Same |
-| `Z` / `F` / `V` | Field camera zoom, photograph framed wildlife, open photo album | Same |
-| `N` / `G` | Open trail-notes journal / photo album | Same |
+| `Z` / `F` / `V` | Field camera zoom, photograph wildlife (or a landscape), open photo album | Same |
+| `N` | Open trail-notes journal | Open trail-notes journal |
 | `B` | — | Build/rest at camp in Objective mode |
 | `Space` | Brake | Jump on land / pull up while climbing / swim up underwater |
 | `Ctrl` / `Q` | — | Dive underwater |
@@ -61,9 +67,9 @@ bun run preview      # serve the production build on port 4173
 | `1`–`9` | Switch location | Switch location |
 | `Esc` | Pause / resume (click to recapture the mouse) | Same |
 
-**Gamepad (standard mapping):** left stick / D-pad move or steer, right stick look, `RT`/`LT` throttle, `A` jump or brake, `B` dive, `X` go ashore / board boat, `Y` field camera zoom, `RB` photograph, `LB` sprint / fast climb, `Back` cycle camera, `Start` pause/resume.
+**Gamepad (standard mapping):** left stick / D-pad move or steer, right stick look, `RT`/`LT` throttle, `A` jump or brake, `B` dive, `X` go ashore / board boat, `Y` field camera zoom, `RB` photograph, `LB` sprint / fast climb, `Back` cycle camera, `Start` pause/resume. On the start overlay, gamepad `A` chooses Exploration and `B` chooses Objective.
 
-Additional controls (weather, real-time weather toggle, sun angle, quality, lens flare toggle, etc.) live in the settings panel at the bottom-right.
+Additional controls (real-time weather toggle, manual weather moods, sun angle, quality, lens flare toggle, etc.) live in the settings panel at the bottom-right.
 
 ## Project layout
 
@@ -86,6 +92,11 @@ src/
   player.ts        on-foot / swimming / diving / climbing controller and surface detection
   graphics.ts      presets, WebGPU adapter tier detection, Auto quality controller
   culling.ts       frustum / occlusion culling and LOD management
+  gamepad.ts       standard-mapping gamepad reader, deadzone and button-edge mapping
+  album.ts         persistent photo album storage helpers
+  notes.ts         40 collectible trail notes, progress state and deterministic placement
+  liveWeather.ts   Open-Meteo live weather fetch and WMO code → weather mood mapping
+  __tests__/       Bun unit tests for gamepad, live weather mapping and trail notes
 ```
 
 ## Adding a location

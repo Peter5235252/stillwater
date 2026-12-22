@@ -1,4 +1,4 @@
-import { LocationId } from './locations';
+import type { LocationId } from './locations';
 
 export interface AlbumPhoto {
   id: string;

@@ -1,5 +1,5 @@
-import { LocationId } from './locations';
-import { WeatherMode } from './weather';
+import type { LocationId } from './locations';
+import type { WeatherMode } from './weather';
 
 export interface WeatherPlace {
   name: string;
