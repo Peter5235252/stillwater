@@ -24,6 +24,12 @@ import {
   removeAlbumPhoto,
 } from './album';
 import { CollectedTrailNote, TrailNotesHudState } from './notes';
+import {
+  LiveWeatherState,
+  fetchLiveWeather,
+} from './liveWeather';
+
+const LIVE_WEATHER_KEY = 'stillwater_live_weather_v1';
 
 const EMPTY_CULL_STATS: CullingStats = {
   total: 0,
@@ -124,6 +130,20 @@ export default function App() {
     totalAll: 0,
   });
   const [readingNote, setReadingNote] = useState<CollectedTrailNote | null>(null);
+  const [liveWeatherEnabled, setLiveWeatherEnabled] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem(LIVE_WEATHER_KEY);
+      return raw === null ? true : raw === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [liveWeather, setLiveWeather] = useState<LiveWeatherState>({
+    status: 'idle',
+    data: null,
+    error: '',
+  });
+  const [liveWeatherRefresh, setLiveWeatherRefresh] = useState(0);
 
   useEffect(() => {
     if (!toast) return;
@@ -199,6 +219,61 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setExternalPaused(gameMode === null || uiModalOpen);
   }, [gameMode, uiModalOpen, ready]);
+
+  // Persist real-time weather toggle
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LIVE_WEATHER_KEY, liveWeatherEnabled ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [liveWeatherEnabled]);
+
+  // Fetch live Open-Meteo weather for the active location (refresh every 10 minutes)
+  useEffect(() => {
+    if (!liveWeatherEnabled) {
+      setLiveWeather({ status: 'idle', data: null, error: '' });
+      return;
+    }
+    if (!ready || error) return;
+
+    const controller = new AbortController();
+    let timedOut = false;
+    setLiveWeather({ status: 'loading', data: null, error: '' });
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12000);
+
+    fetchLiveWeather(activeLocation, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setLiveWeather({ status: 'ready', data, error: '' });
+        engineRef.current?.setWeatherMode(data.mode);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted && !timedOut) return;
+        setLiveWeather({
+          status: 'error',
+          data: null,
+          error: timedOut
+            ? 'Live weather timed out'
+            : err instanceof Error
+              ? err.message
+              : 'Live weather unavailable',
+        });
+      })
+      .finally(() => window.clearTimeout(timeout));
+
+    const refreshTimer = window.setInterval(() => {
+      setLiveWeatherRefresh((n) => n + 1);
+    }, 10 * 60 * 1000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timeout);
+      window.clearInterval(refreshTimer);
+    };
+  }, [liveWeatherEnabled, activeLocation, ready, error, liveWeatherRefresh]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -482,6 +557,10 @@ export default function App() {
           readingNote={readingNote}
           onReadNote={setReadingNote}
           onCloseNote={() => setReadingNote(null)}
+          liveWeatherEnabled={liveWeatherEnabled}
+          liveWeather={liveWeather}
+          onToggleLiveWeather={() => setLiveWeatherEnabled((prev) => !prev)}
+          onRefreshLiveWeather={() => setLiveWeatherRefresh((n) => n + 1)}
         />
       )}
     </div>

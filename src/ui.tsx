@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints, Images, Download, Trash2, X, ArrowLeft, BookOpen } from 'lucide-react';
+import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints, Images, Download, Trash2, X, ArrowLeft, BookOpen, RefreshCw } from 'lucide-react';
 import { LOCATIONS, LocationId } from './locations';
 import { CameraMode } from './boat';
 import { GameMode, PhotoHudState, PlayerHudState } from './main.ts';
@@ -19,6 +19,7 @@ import { WeatherMode } from './weather';
 import { ExplorationHudState } from './exploration';
 import { AlbumPhoto } from './album';
 import { CollectedTrailNote, TrailNotesHudState } from './notes';
+import { LiveWeatherState } from './liveWeather';
 
 export interface BoatUIProps {
   activeLocation: LocationId;
@@ -73,6 +74,10 @@ export interface BoatUIProps {
   readingNote: CollectedTrailNote | null;
   onReadNote: (note: CollectedTrailNote) => void;
   onCloseNote: () => void;
+  liveWeatherEnabled: boolean;
+  liveWeather: LiveWeatherState;
+  onToggleLiveWeather: () => void;
+  onRefreshLiveWeather: () => void;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -113,8 +118,10 @@ const LOD_CHOICES: Array<{ id: LodQuality; label: string }> = [
 
 const WEATHER_CHOICES: Array<{ id: WeatherMode; label: string }> = [
   { id: 'clear', label: 'Clear' },
+  { id: 'overcast', label: 'Cloudy' },
   { id: 'fog', label: 'Fog' },
   { id: 'rain', label: 'Rain' },
+  { id: 'snow', label: 'Snow' },
 ];
 
 const LOCATION_BLURBS: Record<LocationId, string> = {
@@ -278,6 +285,10 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   readingNote,
   onReadNote,
   onCloseNote,
+  liveWeatherEnabled,
+  liveWeather,
+  onToggleLiveWeather,
+  onRefreshLiveWeather,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -934,12 +945,86 @@ export const BoatUI: React.FC<BoatUIProps> = ({
 
             {/* Primary controls: weather mood, sun angle & wireframe mode */}
             <div className="border-t border-[#f2f0ec]/12 py-1.5">
-              <SegmentedRow
-                label="Weather"
-                options={WEATHER_CHOICES}
-                value={weatherMode}
-                onChange={onChangeWeather}
+              <ToggleRow
+                label="Real-time weather"
+                enabled={liveWeatherEnabled}
+                onChange={onToggleLiveWeather}
               />
+              {liveWeatherEnabled ? (
+                <div className="py-1.5">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-[#ebe8e1]/78">Live weather</span>
+                    <button
+                      type="button"
+                      onClick={onRefreshLiveWeather}
+                      title="Refresh live weather"
+                      aria-label="Refresh live weather"
+                      className="cursor-pointer text-[#ebe8e1]/55 transition-colors hover:text-[#f6f4ef]"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${liveWeather.status === 'loading' ? 'animate-spin' : ''}`}
+                      />
+                    </button>
+                  </div>
+                  {liveWeather.status === 'ready' && liveWeather.data ? (
+                    <div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11.5px] text-[#f6f4ef]">
+                          {liveWeather.data.conditionLabel}
+                        </span>
+                        <span className="font-data text-[11px] text-[#e8e5de]/65">
+                          {Math.round(liveWeather.data.temperatureC)}°C
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[#e8e5de]/50">
+                        {liveWeather.data.placeName}
+                      </div>
+                      <div className="mt-0.5 font-data text-[10px] text-[#e8e5de]/42">
+                        Wind {Math.round(liveWeather.data.windKmh)} km/h · Cloud{' '}
+                        {Math.round(liveWeather.data.cloudCover)}% · {liveWeather.data.isDay ? 'day' : 'night'}
+                      </div>
+                      <div className="mt-0.5 text-[9.5px] text-[#e8e5de]/35">
+                        Open-Meteo · updated{' '}
+                        {new Date(liveWeather.data.fetchedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                    </div>
+                  ) : liveWeather.status === 'loading' ? (
+                    <div className="text-[10.5px] text-[#e8e5de]/50">
+                      Fetching live conditions…
+                    </div>
+                  ) : liveWeather.status === 'error' ? (
+                    <div className="text-[10.5px] leading-relaxed text-[#e8b0a0]/75">
+                      {liveWeather.error}. Using manual weather below.
+                    </div>
+                  ) : (
+                    <div className="text-[10.5px] text-[#e8e5de]/50">Waiting for live conditions…</div>
+                  )}
+                </div>
+              ) : null}
+              {(!liveWeatherEnabled || liveWeather.status !== 'ready') && (
+                <div className="py-1.5">
+                  <div className="mb-1 text-[#ebe8e1]/78">Weather</div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {WEATHER_CHOICES.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeWeather(opt.id)}
+                        className={`cursor-pointer text-[11px] transition-colors ${
+                          weatherMode === opt.id
+                            ? 'text-[#f6f4ef] underline underline-offset-4'
+                            : 'text-[#ebe8e1]/46 hover:text-[#ebe8e1]/85'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <SliderRow
                 label="Sun angle"
                 valueText={`${sunShift >= 0 ? '+' : ''}${(sunShift * 14).toFixed(0)}°`}
