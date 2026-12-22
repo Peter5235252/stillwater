@@ -16,6 +16,13 @@ import {
 import { CullingStats } from './culling';
 import { WeatherMode } from './weather';
 import { ExplorationHudState } from './exploration';
+import {
+  AlbumPhoto,
+  addAlbumPhoto,
+  clearAlbumPhotos,
+  loadAlbumPhotos,
+  removeAlbumPhoto,
+} from './album';
 
 const EMPTY_CULL_STATS: CullingStats = {
   total: 0,
@@ -105,6 +112,8 @@ export default function App() {
     framedSpeciesId: '',
   });
   const [photoFlashKey, setPhotoFlashKey] = useState(0);
+  const [albumPhotos, setAlbumPhotos] = useState<AlbumPhoto[]>(() => loadAlbumPhotos());
+  const [albumOpen, setAlbumOpen] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -219,10 +228,19 @@ export default function App() {
           setToast({ heading, name, subtitle, key: Date.now() }),
         onObjectivesUpdate: (state) => setObjectives(state),
         onPhotoState: (state) => setPhotoState(state),
-        onPhotoCapture: (name, note) => {
+        onPhotoCapture: (photo) => {
           setPhotoFlashKey(Date.now());
-          setToast({ heading: 'Field photograph', name, subtitle: note, key: Date.now() });
+          setToast({
+            heading: photo.kind === 'wildlife' ? 'Field photograph' : 'Landscape photograph',
+            name: photo.title,
+            subtitle: photo.image ? photo.note : 'Saved to album (preview unavailable)',
+            key: Date.now(),
+          });
+          if (photo.image) {
+            setAlbumPhotos((prev) => addAlbumPhoto(prev, photo));
+          }
         },
+        onToggleAlbum: () => setAlbumOpen((prev) => !prev),
         onPointerLockChanged: (locked) => setPointerLocked(locked),
         onPauseChanged: (isPaused) => setPaused(isPaused),
         onGamepadChanged: (connected, id) => setGamepad({ connected, id }),
@@ -440,6 +458,11 @@ export default function App() {
           paused={paused}
           onUiModalChange={setUiModalOpen}
           gamepad={gamepad}
+          albumPhotos={albumPhotos}
+          albumOpen={albumOpen}
+          onAlbumOpenChange={setAlbumOpen}
+          onRemoveAlbumPhoto={(id) => setAlbumPhotos((prev) => removeAlbumPhoto(prev, id))}
+          onClearAlbum={() => setAlbumPhotos(clearAlbumPhotos())}
         />
       )}
     </div>

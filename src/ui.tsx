@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints } from 'lucide-react';
+import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints, Images, Download, Trash2, X, ArrowLeft } from 'lucide-react';
 import { LOCATIONS, LocationId } from './locations';
 import { CameraMode } from './boat';
 import { GameMode, PhotoHudState, PlayerHudState } from './main.ts';
@@ -17,6 +17,7 @@ import {
 import { CullingStats } from './culling';
 import { WeatherMode } from './weather';
 import { ExplorationHudState } from './exploration';
+import { AlbumPhoto } from './album';
 
 export interface BoatUIProps {
   activeLocation: LocationId;
@@ -60,6 +61,11 @@ export interface BoatUIProps {
   paused: boolean;
   onUiModalChange: (open: boolean) => void;
   gamepad: { connected: boolean; id: string };
+  albumPhotos: AlbumPhoto[];
+  albumOpen: boolean;
+  onAlbumOpenChange: (open: boolean) => void;
+  onRemoveAlbumPhoto: (id: string) => void;
+  onClearAlbum: () => void;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -254,12 +260,18 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   paused,
   onUiModalChange,
   gamepad,
+  albumPhotos,
+  albumOpen,
+  onAlbumOpenChange,
+  onRemoveAlbumPhoto,
+  onClearAlbum,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [hintsFaded, setHintsFaded] = useState(false);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [locationIntroVisible, setLocationIntroVisible] = useState(true);
+  const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
 
   useEffect(() => {
     setIsTouchDevice('ontouchstart' in window || navigator.maxTouchPoints > 0);
@@ -267,13 +279,37 @@ export const BoatUI: React.FC<BoatUIProps> = ({
     return () => window.clearTimeout(timer);
   }, []);
 
+  const modalOpen = settingsOpen || albumOpen;
+
   useEffect(() => {
-    onUiModalChange(settingsOpen);
-  }, [settingsOpen, onUiModalChange]);
+    onUiModalChange(modalOpen);
+  }, [modalOpen, onUiModalChange]);
 
   useEffect(() => {
     return () => onUiModalChange(false);
   }, [onUiModalChange]);
+
+  useEffect(() => {
+    if (!albumOpen) setSelectedPhotoId(null);
+  }, [albumOpen]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape') return;
+      if (albumOpen) {
+        e.preventDefault();
+        if (selectedPhotoId) setSelectedPhotoId(null);
+        else onAlbumOpenChange(false);
+      } else if (settingsOpen) {
+        e.preventDefault();
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [albumOpen, settingsOpen, selectedPhotoId, onAlbumOpenChange]);
+
+  const selectedPhoto = albumPhotos.find((p) => p.id === selectedPhotoId) ?? null;
 
   useEffect(() => {
     setLocationIntroVisible(true);
@@ -290,7 +326,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
         if ((e.target as HTMLElement).closest('button')) e.preventDefault();
       }}
       className={`pointer-events-none fixed inset-0 z-20 transition-opacity duration-500 ${
-        hudVisible ? 'opacity-100' : 'opacity-0'
+        hudVisible || modalOpen ? 'opacity-100' : 'opacity-0'
       }`}
     >
       {/* Top-Left: Whisper-quiet minimalist location selector (no pills, hairline active underline) */}
@@ -470,7 +506,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
             )}
           </div>
           <div className="absolute bottom-[12%] left-1/2 -translate-x-1/2 font-data text-[10.5px] tracking-[0.12em] text-[#f2f0ec]/75 hud-text-shadow">
-            Z close · F {photoState.framedName ? 'capture' : 'shutter'}
+            Z close · F {photoState.framedName ? 'capture' : 'shutter'} · V album
           </div>
         </div>
       )}
@@ -509,7 +545,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
       </div>
 
       {/* Mouse capture / pause state hint */}
-      {!paused && !pointerLocked && !isTouchDevice && !settingsOpen && (
+      {!paused && !pointerLocked && !isTouchDevice && !modalOpen && (
         <div className="pointer-events-none fixed bottom-20 left-1/2 z-20 -translate-x-1/2 border border-[#f2f0ec]/14 bg-[#101619]/58 px-4 py-1.5 text-center text-[10.5px] tracking-[0.08em] text-[#e8e5de]/72 backdrop-blur-[2px] hud-text-shadow">
           Click to capture mouse · ESC to pause
         </div>
@@ -553,6 +589,142 @@ export const BoatUI: React.FC<BoatUIProps> = ({
       {playerState.mode !== 'boat' && playerState.canBoard && (
         <div className="hud-text-shadow fixed bottom-6 left-1/2 -translate-x-1/2 text-[11.5px] tracking-[0.05em] text-[#f6f4ef]/88">
           E · Board boat
+        </div>
+      )}
+
+      {/* Photo album overlay */}
+      {albumOpen && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#090e10]/72 px-4 py-6 backdrop-blur-sm"
+          onClick={() => onAlbumOpenChange(false)}
+        >
+          <div
+            className="flex max-h-[84vh] w-full max-w-4xl flex-col border border-[#f2f0ec]/16 bg-[#101619]/96 text-[#ebe8e1] shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#f2f0ec]/12 px-5 py-3">
+              <div className="flex items-center gap-2.5">
+                <Images className="h-4 w-4 stroke-[1.5] text-[#e8e5de]/75" />
+                <span className="text-[13px] tracking-[0.03em] text-[#f6f4ef]">Photo album</span>
+                <span className="font-data text-[10.5px] text-[#e8e5de]/50">
+                  {albumPhotos.length}/12
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onAlbumOpenChange(false)}
+                aria-label="Close photo album"
+                className="cursor-pointer text-[#e8e5de]/60 transition-colors hover:text-[#ffffff]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {selectedPhoto ? (
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 md:flex-row">
+                <div className="flex min-w-0 flex-1 items-center justify-center bg-black/40">
+                  <img
+                    src={selectedPhoto.image}
+                    alt={selectedPhoto.title}
+                    className="max-h-[54vh] w-auto max-w-full object-contain"
+                  />
+                </div>
+                <div className="flex w-full shrink-0 flex-col justify-between gap-4 md:w-64">
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPhotoId(null)}
+                      className="mb-3 inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] uppercase tracking-[0.12em] text-[#e8e5de]/55 hover:text-[#f6f4ef]"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" /> All photos
+                    </button>
+                    <div className="text-[15px] tracking-[0.02em] text-[#f6f4ef]">{selectedPhoto.title}</div>
+                    <div className="mt-1 text-[11.5px] leading-relaxed text-[#e8e5de]/62">
+                      {selectedPhoto.note}
+                    </div>
+                    <div className="mt-3 space-y-1 font-data text-[10.5px] text-[#e8e5de]/45">
+                      <div>{selectedPhoto.locationName}</div>
+                      <div>{new Date(selectedPhoto.timestamp).toLocaleString()}</div>
+                      <div className="uppercase tracking-[0.1em]">
+                        {selectedPhoto.kind === 'wildlife' ? 'Wildlife' : 'Landscape'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <a
+                      href={selectedPhoto.image}
+                      download={`stillwater-${selectedPhoto.kind}-${selectedPhoto.timestamp}.jpg`}
+                      className="inline-flex items-center gap-1.5 border border-[#f2f0ec]/22 px-3 py-1.5 text-[11px] text-[#f2f0ec]/85 transition-colors hover:border-[#f2f0ec]/50 hover:text-[#ffffff]"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRemoveAlbumPhoto(selectedPhoto.id);
+                        setSelectedPhotoId(null);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 px-1 py-1.5 text-[11px] text-[#e8a0a0]/80 transition-colors hover:text-[#ffb4b4]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                {albumPhotos.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
+                    <Images className="h-6 w-6 stroke-[1.2] text-[#e8e5de]/35" />
+                    <div className="text-[13px] text-[#e8e5de]/70">No photographs yet</div>
+                    <div className="max-w-sm text-[11px] leading-relaxed text-[#e8e5de]/45">
+                      Press Z to raise the field camera, frame wildlife and press F to capture it, or press F
+                      anywhere for a landscape shot. Photos are kept locally in your browser.
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {albumPhotos.map((photo) => (
+                      <button
+                        key={photo.id}
+                        type="button"
+                        onClick={() => setSelectedPhotoId(photo.id)}
+                        className="group relative cursor-pointer overflow-hidden border border-[#f2f0ec]/12 bg-black/35 text-left transition-colors hover:border-[#f2f0ec]/40"
+                      >
+                        <img
+                          src={photo.image}
+                          alt={photo.title}
+                          className="aspect-video w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                        <div className="px-2.5 py-2">
+                          <div className="truncate text-[11.5px] text-[#f6f4ef]/90">{photo.title}</div>
+                          <div className="truncate text-[10px] text-[#e8e5de]/45">{photo.locationName}</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {albumPhotos.length > 0 && (
+              <div className="flex items-center justify-between border-t border-[#f2f0ec]/12 px-5 py-2.5 text-[10.5px] text-[#e8e5de]/45">
+                <span>Click a photograph to view, download or delete it.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm('Delete every saved photograph?')) {
+                      onClearAlbum();
+                      setSelectedPhotoId(null);
+                    }
+                  }}
+                  className="cursor-pointer text-[#e8a0a0]/70 transition-colors hover:text-[#ffb4b4]"
+                >
+                  Clear album
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -972,6 +1144,19 @@ export const BoatUI: React.FC<BoatUIProps> = ({
               <span className="whitespace-nowrap">{CAMERA_LABEL[cameraMode]}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => onAlbumOpenChange(!albumOpen)}
+            title="Photo album (V)"
+            aria-label="Open photo album"
+            className="relative flex items-center gap-1 text-[#f2f0ec]/82 hover:text-[#ffffff] cursor-pointer transition-colors"
+          >
+            <Images className="w-4 h-4 stroke-[1.6]" />
+            {albumPhotos.length > 0 && (
+              <span className="font-data text-[10px] text-[#e8e5de]/60">{albumPhotos.length}</span>
+            )}
+          </button>
 
           <button
             type="button"

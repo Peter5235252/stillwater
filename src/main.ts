@@ -70,6 +70,7 @@ import { CullingStats, SceneCullingManager, WireframeTargets } from './culling';
 import { WildlifeSystem, createWildlifeSystem } from './wildlife';
 import { WeatherMode, WeatherSystem, createWeatherSystem } from './weather';
 import { GamepadReader, GamepadSnapshot } from './gamepad';
+import type { AlbumPhoto } from './album';
 import {
   ExplorationHudState,
   Landmark,
@@ -145,7 +146,8 @@ export interface EngineCallbacks {
   onNotice: (heading: string, title: string, subtitle: string) => void;
   onObjectivesUpdate: (state: ObjectivesHudState) => void;
   onPhotoState: (state: PhotoHudState) => void;
-  onPhotoCapture: (name: string, note: string) => void;
+  onPhotoCapture: (photo: AlbumPhoto) => void;
+  onToggleAlbum: () => void;
   onPointerLockChanged: (locked: boolean) => void;
   onPauseChanged: (paused: boolean) => void;
   onGamepadChanged: (connected: boolean, id: string) => void;
@@ -292,6 +294,12 @@ export class StillwaterEngine {
   private fieldCameraZoomed = false;
   private photoState: PhotoHudState = { zoomed: false, framedName: '', framedNote: '', framedSpeciesId: '' };
   private photoStateTimer = 0;
+  private pendingPhoto: {
+    title: string;
+    note: string;
+    speciesId: string;
+    kind: 'wildlife' | 'landscape';
+  } | null = null;
   private campSite: { x: number; y: number; z: number } | null = null;
   private campGroup: THREE.Group | null = null;
   private campResources: Array<{
@@ -1010,6 +1018,7 @@ export class StillwaterEngine {
     this.allObjectivesNotifiedLoc = '';
     this.objectivesEmitTimer = 0;
     this.fieldCameraZoomed = false;
+    this.pendingPhoto = null;
     this.photoState = { zoomed: false, framedName: '', framedNote: '', framedSpeciesId: '' };
     this.cb.onPhotoState(this.photoState);
     this.emitObjectivesState();
@@ -1751,18 +1760,71 @@ export class StillwaterEngine {
   }
 
   private capturePhoto(): void {
-    if (!this.wildlife) return;
+    if (!this.wildlife || this.transitioning) return;
     const framed = this.findFramedWildlife();
-    if (!framed) {
-      this.cb.onNotice('Field camera', 'No wildlife framed', 'Center a creature in the viewfinder (Z to zoom) and press F.');
-      return;
+    if (framed) {
+      this.pendingPhoto = {
+        title: framed.name,
+        note: framed.note,
+        speciesId: framed.speciesId,
+        kind: 'wildlife',
+      };
+      if (this.gameMode === 'objective' && !this.capturedSpecies.has(framed.speciesId)) {
+        this.capturedSpecies.add(framed.speciesId);
+        this.objectivesEmitTimer = 0;
+        this.updateObjectives(1);
+      }
+    } else {
+      // Allow scenic landscape photographs even without wildlife in the frame.
+      this.pendingPhoto = {
+        title: this.activeLoc.name,
+        note: 'Wilderness landscape',
+        speciesId: '',
+        kind: 'landscape',
+      };
     }
-    this.cb.onPhotoCapture(framed.name, framed.note);
-    if (this.gameMode === 'objective' && !this.capturedSpecies.has(framed.speciesId)) {
-      this.capturedSpecies.add(framed.speciesId);
-      this.objectivesEmitTimer = 0;
-      this.updateObjectives(1);
+  }
+
+  private grabFrameDataUrl(): string {
+    const dom = this.renderer?.domElement;
+    if (!dom || dom.width < 16 || dom.height < 16) return '';
+    try {
+      const maxWidth = 640;
+      const scale = Math.min(1, maxWidth / dom.width);
+      const width = Math.max(1, Math.round(dom.width * scale));
+      const height = Math.max(1, Math.round(dom.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      // Re-render in the same task so the canvas backing texture is still readable.
+      this.renderOnce();
+      ctx.drawImage(dom, 0, 0, width, height);
+      const url = canvas.toDataURL('image/jpeg', 0.78);
+      return url.startsWith('data:image/') ? url : '';
+    } catch {
+      return '';
     }
+  }
+
+  private flushPendingPhoto(): void {
+    const pending = this.pendingPhoto;
+    if (!pending) return;
+    this.pendingPhoto = null;
+    const image = this.grabFrameDataUrl();
+    const photo: AlbumPhoto = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      image,
+      title: pending.title,
+      note: pending.note,
+      speciesId: pending.speciesId,
+      locationId: this.activeLoc.id,
+      locationName: this.activeLoc.name,
+      timestamp: Date.now(),
+      kind: pending.kind,
+    };
+    this.cb.onPhotoCapture(photo);
   }
 
   private emitPlayerState(): void {
@@ -2507,6 +2569,7 @@ export class StillwaterEngine {
     this.updateCameraFx(dt);
     this.culling.update(this.camera);
     this.renderOnce();
+    this.flushPendingPhoto();
 
     // Smart FPS-driven Auto quality adjuster (skips tab hidden & transition frames)
     if (this.presetId === 'auto' && !this.transitioning && !document.hidden) {
@@ -2618,6 +2681,9 @@ export class StillwaterEngine {
         break;
       case 'KeyF':
         this.capturePhoto();
+        break;
+      case 'KeyV':
+        this.cb.onToggleAlbum();
         break;
       case 'KeyB':
         this.tryBuildCamp();
