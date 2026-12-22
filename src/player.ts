@@ -3,6 +3,7 @@ import { float, uniform, vec3, sin, instanceIndex } from 'three/tsl';
 import { LocationConfig, TerrainSampler } from './locations';
 import { Obstacle } from './boat';
 import { sampleWaveHeight } from './water';
+import type { FootstepSurface } from './audio';
 
 export type PlayerMode = 'boat' | 'land' | 'wading' | 'climbing' | 'swimming' | 'underwater';
 
@@ -18,8 +19,20 @@ export interface PlayerInput {
   touchSteer: number;
 }
 
+export interface FootstepEvent {
+  surface: FootstepSurface;
+  intensity: number;
+  sprinting: boolean;
+  /** -1 = left foot, +1 = right foot (drives subtle stereo alternation) */
+  side: -1 | 1;
+  mode: PlayerMode;
+  speed: number;
+}
+
 export interface PlayerStepCallbacks {
-  onFootstep?: (inWater: boolean, intensity: number) => void;
+  onFootstep?: (step: FootstepEvent) => void;
+  onJump?: (surface: FootstepSurface, wading: boolean) => void;
+  onLand?: (surface: FootstepSurface, intensity: number) => void;
   onSplash?: (x: number, y: number, z: number, intensity: number) => void;
   onSwimStroke?: (underwater: boolean, intensity: number) => void;
   onSubmergeChange?: (submerged: boolean) => void;
@@ -42,6 +55,7 @@ export interface PlayerController {
   readonly yaw: number;
   readonly pitch: number;
   readonly speed: number;
+  readonly surface: FootstepSurface;
   readonly underwaterDepth: number;
   readonly isSubmerged: boolean;
   readonly submergedFactor: number;
@@ -205,10 +219,15 @@ export function findTrailhead(
   elapsedTime: number
 ): TrailheadInfo | null {
   const origin = new THREE.Vector3(loc.spawnX, 0, loc.spawnZ);
-  // Prefer dry land with breathing room from trees/rocks so the expedition starts on foot, not in the shallows
-  let shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.12, 1.1, 0.34);
+  // Stay comfortably above the highest wave crest so every expedition genuinely starts on dry land
+  // (never ankle-deep in the shallows) with a clean view of the moored boat and the basin beyond.
+  const waveMax = loc.water.waves.reduce((sum, w) => sum + w.amplitude, 0);
+  let shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, -waveMax - 0.05, 1.15, 0.34);
   if (!shore.available) {
-    shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.3, 0.85, 0.55);
+    shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.0, 1.05, 0.42);
+  }
+  if (!shore.available) {
+    shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.12, 0.95, 0.55);
   }
   if (!shore.available) {
     shore = findShoreExit(origin, sampler, obstacles, loc, elapsedTime, 180, 48, 2.2, 0.5, 0.8, 0.62);
@@ -288,6 +307,43 @@ const _dummy = new THREE.Object3D();
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _lookTarget = new THREE.Vector3();
+
+/**
+ * Resolves the surface under the player's boots for layered footstep synthesis.
+ * Mirrors the terrain shader's snow line / wet bank / rock-slope logic so audio matches the visuals.
+ */
+function detectFootSurface(
+  loc: LocationConfig,
+  x: number,
+  z: number,
+  height: number,
+  slope: number,
+  mode: PlayerMode,
+  waterDepth: number
+): FootstepSurface {
+  if (mode === 'climbing') return 'rock';
+  if (mode === 'wading') {
+    return loc.biome === 'swamp' && waterDepth < 0.28 ? 'mud' : 'shallowWater';
+  }
+  // Snow fields above the location's snow line (Frostpeak is snowbound nearly to the waterline)
+  const snowCut = loc.id === 'frostpeak-basin' ? 0.55 : loc.terrain.snowElevation - 2.0;
+  if (height > snowCut && slope < 0.64) return 'snow';
+  if (loc.biome === 'swamp') {
+    if (height < 0.68 && slope < 0.32) return 'mud';
+    const n = Math.sin(x * 0.21 + loc.seed) + Math.sin(z * 0.27 - x * 0.11 + loc.seed * 0.7) * 0.6;
+    return n > 0.1 ? 'grass' : 'soil';
+  }
+  if (slope > 0.5) return 'rock';
+  // Cobble/gravel margins rimming the lake and steeper loose scree slopes
+  if (slope > 0.34 || height < 0.64) return 'gravel';
+  const n =
+    Math.sin(x * 0.21 + loc.seed) * 0.5 +
+    Math.sin(z * 0.27 - x * 0.11 + loc.seed * 0.7) * 0.3 +
+    Math.sin((x + z) * 0.63 + loc.seed * 0.3) * 0.2;
+  if (n > 0.12) return 'grass';
+  if (n < -0.3) return 'soil';
+  return 'gravel';
+}
 
 /**
  * First-person on-foot, wading, jumping, surface swimming & infinite-breath underwater diving controller.
@@ -416,6 +472,8 @@ export function createPlayerController(): PlayerController {
   let touchSteer = 0;
   let breath = 1;
   let stamina = 1;
+  let stepSide: -1 | 1 = 1;
+  let currentSurface: FootstepSurface = 'soil';
 
   const isPositionClear = (
     x: number,
@@ -501,6 +559,7 @@ export function createPlayerController(): PlayerController {
     pitch = inDeepWater ? -0.06 : -0.04;
     bobPhase = 0;
     stepAcc = 0;
+    stepSide = 1;
     strokeAcc = 0;
     breath = 1;
     stamina = 1;
@@ -560,6 +619,7 @@ export function createPlayerController(): PlayerController {
     pitch = -0.03;
     bobPhase = 0;
     stepAcc = 0;
+    stepSide = 1;
     strokeAcc = 0;
     breath = 1;
     stamina = 1;
@@ -727,6 +787,18 @@ export function createPlayerController(): PlayerController {
       }
     }
 
+    if (mode === 'land' || mode === 'wading' || mode === 'climbing') {
+      currentSurface = detectFootSurface(
+        loc,
+        position.x,
+        position.z,
+        supportY,
+        slopeAtFeet,
+        mode,
+        waterDepthAtPos
+      );
+    }
+
     if (wasGroundMode && mode === 'swimming') {
       // Walking off a drop-off: pop up to the surface instead of sinking straight to the lake bed
       position.y = Math.max(position.y, waveY - 0.32);
@@ -776,6 +848,7 @@ export function createPlayerController(): PlayerController {
         grounded = false;
         coyoteTimer = 0;
         jumpCooldown = 0.28;
+        callbacks.onJump?.(currentSurface, mode === 'wading');
         if (mode === 'wading') {
           callbacks.onSplash?.(position.x, waveY, position.z, 0.65);
         }
@@ -786,11 +859,11 @@ export function createPlayerController(): PlayerController {
 
       if (position.y <= supportY) {
         if (!grounded && velocity.y < -3.2) {
-          landingSquash = Math.min(0.18, Math.abs(velocity.y) * 0.018);
+          landingSquash = Math.min(0.22, Math.abs(velocity.y) * 0.021);
           if (mode === 'wading') {
             callbacks.onSplash?.(position.x, waveY, position.z, Math.min(1.5, Math.abs(velocity.y) * 0.18));
           } else {
-            callbacks.onFootstep?.(false, Math.min(1.0, Math.abs(velocity.y) * 0.14));
+            callbacks.onLand?.(currentSurface, Math.min(1.25, Math.abs(velocity.y) * 0.17));
           }
         }
         position.y = supportY;
@@ -805,17 +878,28 @@ export function createPlayerController(): PlayerController {
         position.y = groundAtFeet;
       }
 
-      // Footsteps & wading slosh cadence
+      // Footsteps & wading slosh cadence. bobPhase is locked to the real stride cycle so the
+      // camera's vertical weight shift and the audible footfalls land on the exact same beat.
       const horizSpeed = Math.hypot(velocity.x, velocity.z);
-      if (grounded && horizSpeed > 0.35) {
-        bobPhase += clampedDt * (horizSpeed * 2.15 + 1.8);
+      if (grounded && horizSpeed > 0.3) {
+        const stride =
+          (canSprint && input.sprint ? 1.9 : 1.5) * (mode === 'wading' ? 1.24 : 1.0);
+        const stepFreq = horizSpeed / stride;
+        bobPhase += clampedDt * stepFreq * Math.PI * 2;
         stepAcc += clampedDt * horizSpeed;
-        const stepStride = input.sprint ? 2.15 : 1.65;
-        if (stepAcc >= stepStride) {
-          stepAcc = 0;
-          callbacks.onFootstep?.(mode === 'wading', Math.min(1, horizSpeed / 5.5));
+        if (stepAcc >= stride) {
+          stepAcc -= stride;
+          stepSide = stepSide === 1 ? -1 : 1;
+          callbacks.onFootstep?.({
+            surface: currentSurface,
+            intensity: Math.min(1.0, horizSpeed / 5.2),
+            sprinting: canSprint && input.sprint,
+            side: stepSide,
+            mode,
+            speed: horizSpeed,
+          });
           if (mode === 'wading') {
-            callbacks.onSplash?.(position.x, waveY, position.z, 0.25);
+            callbacks.onSplash?.(position.x, waveY, position.z, 0.24);
           }
         }
       }
@@ -836,9 +920,17 @@ export function createPlayerController(): PlayerController {
         if (spdNow > 0.25) {
           bobPhase += clampedDt * (spdNow * 2.4 + 1.5);
           stepAcc += clampedDt * spdNow;
-          if (stepAcc >= 1.15) {
+          if (stepAcc >= 1.05) {
             stepAcc = 0;
-            callbacks.onFootstep?.(false, 0.45);
+            stepSide = stepSide === 1 ? -1 : 1;
+            callbacks.onFootstep?.({
+              surface: 'rock',
+              intensity: 0.52,
+              sprinting: input.sprint,
+              side: stepSide,
+              mode: 'climbing',
+              speed: spdNow,
+            });
           }
         }
       } else {
@@ -1073,11 +1165,20 @@ export function createPlayerController(): PlayerController {
     let rollZ = 0;
 
     if (mode === 'land' || mode === 'wading') {
-      const walkBob = grounded ? Math.sin(bobPhase) * 0.042 * Math.min(1, speed / 3.8) : 0;
-      const walkSway = grounded ? Math.cos(bobPhase * 0.5) * 0.018 * Math.min(1, speed / 3.8) : 0;
+      // Heel-strike weighted bob (slight second harmonic) locked to the real stride; lateral weight
+      // shifts from left to right at half cadence so walking and sprinting feel physically planted.
+      const speedGain = Math.min(1.2, speed / 3.4);
+      const sprintGain = input.sprint && stamina > 0.03 ? 1.16 : 1.0;
+      const walkBob = grounded
+        ? (Math.sin(bobPhase) * 0.035 + Math.sin(bobPhase * 2.0 + 0.35) * 0.007) * speedGain * sprintGain
+        : 0;
+      const walkSway = grounded ? Math.cos(bobPhase * 0.5) * 0.021 * speedGain : 0;
       eyeTargetY = position.y + EYE_HEIGHT_STANDING + walkBob - landingSquash;
       swayX = walkSway;
-      rollZ = -moveStrafeInput * 0.022;
+      rollZ =
+        -moveStrafeInput * 0.024 +
+        Math.cos(bobPhase * 0.5) * 0.006 * speedGain * (grounded ? 1 : 0) -
+        (mode === 'wading' ? Math.sin(bobPhase) * 0.008 : 0);
     } else if (mode === 'climbing') {
       // Face-hugging climbing sway with hand-over-hand rhythm
       const climbBob = Math.sin(bobPhase) * 0.035;
@@ -1241,6 +1342,9 @@ export function createPlayerController(): PlayerController {
     },
     get speed() {
       return speed;
+    },
+    get surface() {
+      return currentSurface;
     },
     get underwaterDepth() {
       return underwaterDepth;

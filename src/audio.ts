@@ -1,5 +1,26 @@
 import { AudioProfile, LocationId } from './locations';
 
+export type FootstepSurface =
+  | 'grass'
+  | 'soil'
+  | 'gravel'
+  | 'rock'
+  | 'snow'
+  | 'mud'
+  | 'shallowWater'
+  | 'wood';
+
+export type MovementMode = 'boat' | 'land' | 'wading' | 'climbing' | 'swimming' | 'underwater';
+
+export interface MovementAudioState {
+  active: boolean;
+  speed: number;
+  maxSpeed: number;
+  mode: MovementMode;
+  sprinting: boolean;
+  stamina: number;
+}
+
 /**
  * Procedural Web Audio spatial soundscape engine (zero external audio dependencies).
  * Synthesizes location-authentic stereo beds (alpine pine breeze, misty drips,
@@ -38,6 +59,15 @@ export class SoundscapeEngine {
   // Dynamic weather rain-on-water stereo bed
   private rainLowGain: GainNode | null = null;
   private rainHighGain: GainNode | null = null;
+
+  // First-person body / clothing / water movement layers
+  private gearRustleGain: GainNode | null = null;
+  private gearRustleFilter: BiquadFilterNode | null = null;
+  private gearLowGain: GainNode | null = null;
+  private wadeFlowGain: GainNode | null = null;
+  private wadeFlowFilter: BiquadFilterNode | null = null;
+  private swimFlowGain: GainNode | null = null;
+  private swimFlowFilter: BiquadFilterNode | null = null;
 
   // 4-stroke outboard motor nodes
   private motorOscA: OscillatorNode | null = null;
@@ -82,6 +112,15 @@ export class SoundscapeEngine {
   private submergedFactor = 0;
   private inBoat = true;
   private bubbleTimer = 0.8;
+  private movementState: MovementAudioState = {
+    active: false,
+    speed: 0,
+    maxSpeed: 5.9,
+    mode: 'boat',
+    sprinting: false,
+    stamina: 1,
+  };
+  private exertionBreathTimer = 1.4;
 
   constructor(initialProfile: AudioProfile, initialLocationId: LocationId = 'alpine-lake') {
     this.profile = initialProfile;
@@ -655,6 +694,67 @@ export class SoundscapeEngine {
       this.cricketGain = cricketGain;
       this.cricketGateGain = cricketGateGain;
       this.cricketLfo = cricketLfo;
+
+      // 5. First-person movement beds: jacket/gear fabric rustle, wading wash & swimming drag.
+      // Kept deliberately quiet and driven per-frame by player speed/mode so movement feels grounded.
+      const gearSrc = ctx.createBufferSource();
+      gearSrc.buffer = this.whiteBuf;
+      gearSrc.loop = true;
+      const gearFilter = ctx.createBiquadFilter();
+      gearFilter.type = 'bandpass';
+      gearFilter.frequency.value = 1750;
+      gearFilter.Q.value = 0.62;
+      const gearGain = ctx.createGain();
+      gearGain.gain.value = 0;
+      gearSrc.connect(gearFilter).connect(gearGain).connect(master);
+      gearSrc.start(0, Math.random() * 1.3);
+      this.loopingSources.push(gearSrc);
+      this.gearRustleFilter = gearFilter;
+      this.gearRustleGain = gearGain;
+
+      const gearLowSrc = ctx.createBufferSource();
+      gearLowSrc.buffer = this.pinkBuf;
+      gearLowSrc.loop = true;
+      const gearLowFilter = ctx.createBiquadFilter();
+      gearLowFilter.type = 'bandpass';
+      gearLowFilter.frequency.value = 420;
+      gearLowFilter.Q.value = 0.85;
+      const gearLowGain = ctx.createGain();
+      gearLowGain.gain.value = 0;
+      gearLowSrc.connect(gearLowFilter).connect(gearLowGain).connect(master);
+      gearLowSrc.start(0, Math.random() * 2.1);
+      this.loopingSources.push(gearLowSrc);
+      this.gearLowGain = gearLowGain;
+
+      const wadeSrc = ctx.createBufferSource();
+      wadeSrc.buffer = this.pinkBuf;
+      wadeSrc.loop = true;
+      const wadeFilter = ctx.createBiquadFilter();
+      wadeFilter.type = 'bandpass';
+      wadeFilter.frequency.value = 840;
+      wadeFilter.Q.value = 0.68;
+      const wadeGain = ctx.createGain();
+      wadeGain.gain.value = 0;
+      wadeSrc.connect(wadeFilter).connect(wadeGain).connect(master);
+      wadeSrc.start(0, Math.random() * 2.6);
+      this.loopingSources.push(wadeSrc);
+      this.wadeFlowFilter = wadeFilter;
+      this.wadeFlowGain = wadeGain;
+
+      const swimSrc = ctx.createBufferSource();
+      swimSrc.buffer = this.pinkBuf;
+      swimSrc.loop = true;
+      const swimFilter = ctx.createBiquadFilter();
+      swimFilter.type = 'bandpass';
+      swimFilter.frequency.value = 460;
+      swimFilter.Q.value = 0.6;
+      const swimGain = ctx.createGain();
+      swimGain.gain.value = 0;
+      swimSrc.connect(swimFilter).connect(swimGain).connect(master);
+      swimSrc.start(0, Math.random() * 3.2);
+      this.loopingSources.push(swimSrc);
+      this.swimFlowFilter = swimFilter;
+      this.swimFlowGain = swimGain;
 
       this.unlocked = true;
     } catch {
@@ -1348,24 +1448,266 @@ export class SoundscapeEngine {
     osc.stop(now + 0.21);
   }
 
-  /** Realistic shore pebble/earth footstep or shallow wading slosh */
-  playFootstep(inWater: boolean, intensity = 0.7): void {
-    if (!this.ctx || !this.pinkBuf || !this.whiteBuf || this.muted) return;
-    const now = this.ctx.currentTime;
-    const k = Math.max(0.25, Math.min(1, intensity));
+  /** Creates a compact panned output bus for a first-person movement one-shot. */
+  private createStepOutput(pan: number): GainNode | null {
+    if (!this.ctx || !this.masterGain) return null;
+    const out = this.ctx.createGain();
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = Math.max(-0.6, Math.min(0.6, pan));
+      out.connect(panner).connect(this.masterGain);
+    } else {
+      out.connect(this.masterGain);
+    }
+    return out;
+  }
+
+  /** Short filtered-noise transient used to sculpt layered surface footsteps. */
+  private stepNoise(
+    out: GainNode,
+    buffer: AudioBuffer,
+    start: number,
+    type: BiquadFilterType,
+    freqA: number,
+    freqB: number,
+    q: number,
+    attack: number,
+    decay: number,
+    amp: number
+  ): void {
+    if (!this.ctx) return;
+    const t = Math.max(this.ctx.currentTime, start);
+    const body = attack + decay;
+    const dur = body + 0.035;
     const src = this.ctx.createBufferSource();
-    src.buffer = inWater ? this.pinkBuf : this.whiteBuf;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = inWater ? 640 + Math.random() * 180 : 1450 + Math.random() * 520;
-    bp.Q.value = inWater ? 1.15 : 1.75;
-    const g = this.ctx.createGain();
-    const dur = inWater ? 0.24 : 0.1;
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.exponentialRampToValueAtTime((inWater ? 0.08 : 0.048) * k, now + (inWater ? 0.035 : 0.012));
-    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    src.connect(bp).connect(g).connect(this.masterGain!);
-    src.start(now, Math.random() * 2.0, dur + 0.02);
+    src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.setValueAtTime(Math.max(20, freqA), t);
+    if (Math.abs(freqA - freqB) > 1) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(20, freqB), t + body);
+    }
+    filter.Q.value = q;
+    const gain = this.ctx.createGain();
+    const peak = Math.max(0.0002, amp);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(peak, t + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + body);
+    src.connect(filter).connect(gain).connect(out);
+    const maxOffset = Math.max(0.05, buffer.duration - dur - 0.05);
+    src.start(t, Math.random() * maxOffset, dur);
+  }
+
+  /** Short pitch-dropping body thud / hollow knock / tonal element for footsteps. */
+  private stepTone(
+    out: GainNode,
+    type: OscillatorType,
+    start: number,
+    freqA: number,
+    freqB: number,
+    attack: number,
+    decay: number,
+    amp: number
+  ): void {
+    if (!this.ctx) return;
+    const t = Math.max(this.ctx.currentTime, start);
+    const body = attack + decay;
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, freqA), t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqB), t + body);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, amp), t + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + body);
+    osc.connect(gain).connect(out);
+    osc.start(t);
+    osc.stop(t + body + 0.025);
+  }
+
+  /**
+   * Layered, surface-aware first-person footstep synthesizer.
+   * Every surface combines a body-weight thud with its own transient texture:
+   * gravel grit scatter, dry leaf/grass brush, granite heel tap, snow compaction & squeak,
+   * wet mud squelch, shallow-water slosh with droplets, or hollow timber knock.
+   */
+  playFootstep(
+    surface: FootstepSurface,
+    intensity = 0.7,
+    sprinting = false,
+    side = 0
+  ): void {
+    if (!this.ctx || !this.pinkBuf || !this.whiteBuf || this.muted) return;
+    const out = this.createStepOutput(side * 0.11 + (Math.random() - 0.5) * 0.035);
+    if (!out) return;
+    const now = this.ctx.currentTime;
+    const k = Math.max(0.2, Math.min(1.3, intensity)) * (sprinting ? 1.12 : 1.0);
+    const ps = 0.93 + Math.random() * 0.15;
+    const w = this.whiteBuf;
+    const p = this.pinkBuf;
+    const noise = (
+      buf: AudioBuffer,
+      type: BiquadFilterType,
+      freqA: number,
+      freqB: number,
+      q: number,
+      attack: number,
+      decay: number,
+      amp: number,
+      delay = 0
+    ) => this.stepNoise(out, buf, now + delay, type, freqA, freqB, q, attack, decay, amp);
+    const tone = (
+      type: OscillatorType,
+      freqA: number,
+      freqB: number,
+      attack: number,
+      decay: number,
+      amp: number,
+      delay = 0
+    ) => this.stepTone(out, type, now + delay, freqA, freqB, attack, decay, amp);
+
+    switch (surface) {
+      case 'gravel': {
+        tone('triangle', 118 * ps, 52 * ps, 0.006, 0.095, 0.042 * k);
+        noise(w, 'bandpass', 1900 * ps, 1250 * ps, 0.95, 0.004, 0.075, 0.075 * k);
+        noise(p, 'lowpass', 420, 320, 0.5, 0.01, 0.08, 0.035 * k);
+        // Individual pebbles shifting and settling beneath the sole
+        const grains = sprinting ? 6 : 4;
+        for (let i = 0; i < grains; i++) {
+          const delay = 0.012 + Math.random() * 0.075;
+          const f = 1750 + Math.random() * 3600;
+          noise(w, 'bandpass', f, f * 0.74, 2.8, 0.003, 0.016 + Math.random() * 0.022, 0.03 * k * (1 - i / (grains + 1.5)), delay);
+        }
+        break;
+      }
+      case 'soil': {
+        tone('triangle', 96 * ps, 45, 0.01, 0.11, 0.038 * k);
+        noise(p, 'bandpass', 520 * ps, 300, 0.65, 0.012, 0.12, 0.06 * k);
+        noise(w, 'bandpass', 1500, 1100, 1.0, 0.004, 0.03, 0.018 * k);
+        noise(w, 'highpass', 2400, 2400, 0.5, 0.015, 0.055, 0.015 * k);
+        break;
+      }
+      case 'grass': {
+        tone('triangle', 90 * ps, 45, 0.012, 0.1, 0.026 * k);
+        noise(w, 'bandpass', 2450 * ps, 1500, 0.65, 0.018, 0.13, 0.046 * k);
+        noise(p, 'lowpass', 500, 360, 0.5, 0.015, 0.11, 0.032 * k);
+        // Dry stalks and leaf litter snapping lightly underfoot
+        noise(w, 'bandpass', 3100 + Math.random() * 900, 2400, 3.2, 0.002, 0.018, 0.013 * k, 0.02 + Math.random() * 0.03);
+        if (Math.random() < 0.65) {
+          noise(w, 'bandpass', 3800 + Math.random() * 1100, 2800, 3.6, 0.002, 0.015, 0.011 * k, 0.04 + Math.random() * 0.05);
+        }
+        break;
+      }
+      case 'rock': {
+        tone('triangle', 138 * ps, 60, 0.004, 0.075, 0.045 * k);
+        noise(w, 'bandpass', 2700 * ps, 2300, 2.1, 0.002, 0.026, 0.055 * k);
+        noise(w, 'bandpass', 900, 700, 1.2, 0.003, 0.04, 0.03 * k);
+        noise(p, 'lowpass', 350, 260, 0.5, 0.006, 0.065, 0.026 * k);
+        noise(w, 'bandpass', 4300 + Math.random() * 800, 3300, 1.4, 0.006, 0.04, 0.012 * k, 0.025);
+        break;
+      }
+      case 'snow': {
+        tone('triangle', 84 * ps, 42, 0.015, 0.095, 0.022 * k);
+        // Compacting powder crunch + crystalline high crunch + faint cold squeak
+        noise(w, 'bandpass', 1750 * ps, 1180, 0.9, 0.022, 0.15, 0.06 * k);
+        noise(w, 'bandpass', 3300, 2500, 1.4, 0.012, 0.12, 0.022 * k);
+        noise(w, 'bandpass', 2450 + Math.random() * 400, 1850, 4.5, 0.03, 0.09, 0.016 * k);
+        for (let i = 0; i < 3; i++) {
+          noise(w, 'bandpass', 4100 + Math.random() * 1500, 3000, 2.2, 0.003, 0.02, 0.018 * k, 0.012 + Math.random() * 0.055);
+        }
+        break;
+      }
+      case 'mud': {
+        tone('triangle', 86 * ps, 40, 0.012, 0.12, 0.036 * k);
+        noise(p, 'bandpass', 540 * ps, 185, 2.4, 0.024, 0.2, 0.075 * k);
+        noise(w, 'bandpass', 1250, 820, 1.1, 0.008, 0.07, 0.018 * k);
+        noise(w, 'highpass', 3400, 3400, 0.5, 0.006, 0.04, 0.008 * k);
+        break;
+      }
+      case 'shallowWater': {
+        tone('sine', 102 * ps, 55, 0.008, 0.12, 0.045 * k);
+        noise(p, 'bandpass', 780 * ps, 360, 0.7, 0.03, 0.32, 0.085 * k);
+        noise(w, 'bandpass', 2550, 1300, 0.8, 0.012, 0.13, 0.032 * k);
+        noise(w, 'bandpass', 3900, 2800, 1.8, 0.004, 0.045, 0.018 * k, 0.025);
+        noise(w, 'bandpass', 4400 + Math.random() * 700, 3200, 2.0, 0.003, 0.035, 0.012 * k, 0.07 + Math.random() * 0.04);
+        break;
+      }
+      case 'wood': {
+        tone('sine', 190 * ps, 120, 0.003, 0.13, 0.06 * k);
+        tone('triangle', 430 * ps, 300, 0.002, 0.06, 0.018 * k);
+        noise(w, 'bandpass', 1300, 1000, 1.5, 0.002, 0.026, 0.028 * k);
+        noise(p, 'bandpass', 280, 210, 1.0, 0.004, 0.1, 0.03 * k);
+        break;
+      }
+    }
+  }
+
+  /** Soft granite grip scrape and fingertip/boot tap while climbing a steep rock face. */
+  playClimbGrip(intensity = 0.6): void {
+    if (!this.ctx || !this.pinkBuf || !this.whiteBuf || this.muted) return;
+    const out = this.createStepOutput((Math.random() - 0.5) * 0.16);
+    if (!out) return;
+    const now = this.ctx.currentTime;
+    const k = Math.max(0.2, Math.min(1.1, intensity));
+    const ps = 0.9 + Math.random() * 0.22;
+    this.stepNoise(out, this.whiteBuf, now, 'bandpass', 1350 * ps, 880 * ps, 1.4, 0.045, 0.105, 0.024 * k);
+    this.stepNoise(out, this.whiteBuf, now + 0.005, 'bandpass', 3000 * ps, 2400, 2.0, 0.003, 0.028, 0.024 * k);
+    this.stepNoise(out, this.pinkBuf, now, 'lowpass', 320, 240, 0.6, 0.01, 0.08, 0.02 * k);
+    this.stepTone(out, 'triangle', now, 96 * ps, 55, 0.006, 0.06, 0.016 * k);
+    if (Math.random() < 0.45) {
+      this.stepNoise(out, this.whiteBuf, now + 0.03 + Math.random() * 0.03, 'bandpass', 4300 + Math.random() * 900, 3300, 3.0, 0.002, 0.018, 0.015 * k);
+    }
+  }
+
+  /** Heavier impact when landing from a jump: deep body weight, sole slap and a small gear rattle. */
+  playLanding(surface: FootstepSurface, intensity = 0.9): void {
+    if (!this.ctx || !this.pinkBuf || !this.whiteBuf || this.muted) return;
+    const k = Math.max(0.35, Math.min(1.3, intensity));
+    this.playFootstep(surface, Math.min(1.25, 0.82 + k * 0.32), false, 0);
+    const out = this.createStepOutput((Math.random() - 0.5) * 0.05);
+    if (!out) return;
+    const now = this.ctx.currentTime;
+    const ps = 0.93 + Math.random() * 0.12;
+    // Extra weight compressing through knees into the ground
+    this.stepTone(out, 'triangle', now, 104 * ps, 43, 0.006, 0.15, 0.05 * k);
+    this.stepNoise(out, this.pinkBuf, now, 'lowpass', 270, 210, 0.55, 0.01, 0.135, 0.04 * k);
+    // Clothing and carried gear settling a beat after impact
+    this.stepNoise(out, this.whiteBuf, now + 0.018, 'bandpass', 1750, 1250, 0.8, 0.012, 0.085, 0.024 * k);
+    this.stepNoise(out, this.whiteBuf, now + 0.032, 'bandpass', 3150, 2400, 1.2, 0.005, 0.045, 0.014 * k);
+    if (Math.random() < 0.5) {
+      this.stepTone(out, 'sine', now + 0.028, 3400 + Math.random() * 700, 2950, 0.002, 0.05, 0.005 * k);
+    }
+  }
+
+  /** Push-off effort for a jump: fabric snap, boot scuff and extra wash when leaping from shallows. */
+  playJump(wading = false): void {
+    if (!this.ctx || !this.pinkBuf || !this.whiteBuf || this.muted) return;
+    const out = this.createStepOutput((Math.random() - 0.5) * 0.05);
+    if (!out) return;
+    const now = this.ctx.currentTime;
+    this.stepNoise(out, this.whiteBuf, now, 'bandpass', 2050, 1250, 0.65, 0.03, 0.14, 0.032);
+    this.stepNoise(out, this.pinkBuf, now, 'bandpass', 520, 340, 0.8, 0.02, 0.12, 0.022);
+    this.stepNoise(out, this.whiteBuf, now + 0.008, 'highpass', 3200, 3200, 0.5, 0.005, 0.04, 0.014);
+    if (wading) {
+      this.stepNoise(out, this.pinkBuf, now + 0.015, 'bandpass', 820, 420, 0.8, 0.025, 0.22, 0.06);
+      this.stepNoise(out, this.whiteBuf, now + 0.035, 'bandpass', 2800, 1900, 0.8, 0.006, 0.055, 0.016);
+    }
+  }
+
+  /** Quiet outdoor breathing while sprinting, climbing or recovering stamina. */
+  private playExertedBreath(intensity = 0.6): void {
+    if (!this.ctx || !this.whiteBuf || this.muted) return;
+    const out = this.createStepOutput(0);
+    if (!out) return;
+    const now = this.ctx.currentTime;
+    const k = Math.max(0.2, Math.min(1.2, intensity));
+    this.stepNoise(out, this.whiteBuf, now, 'bandpass', 1450, 1950, 1.25, 0.09, 0.18, 0.017 * k);
+    this.stepNoise(out, this.whiteBuf, now + 0.275, 'bandpass', 1120, 680, 0.9, 0.07, 0.27, 0.023 * k);
+  }
+
+  /** Updates the first-person movement state that drives fabric, wading, swimming and breath beds. */
+  setMovementState(state: MovementAudioState): void {
+    this.movementState = { ...state };
   }
 
   /** Crisp water plunge / jump splash */
@@ -1566,6 +1908,58 @@ export class SoundscapeEngine {
     const insectShoreBoost = 1.0 + this.smoothedNearShore * 0.55;
     this.cicadaGain?.gain.setTargetAtTime(mix.cicadaGain * insectSwell * insectShoreBoost, now, 0.45);
     this.cricketGain?.gain.setTargetAtTime(mix.cricketGain * (0.8 + Math.sin(elapsedTime * 0.52 + 2.0) * 0.22) * insectShoreBoost, now, 0.4);
+
+    // First-person movement layers: jacket/gear rustle, wading wash and swimming drag rise with real pace.
+    const ms = this.movementState;
+    const moving = ms.active && !this.inBoat;
+    const spdN = Math.min(1.4, Math.abs(ms.speed) / Math.max(1.0, ms.maxSpeed));
+    const walking = moving && (ms.mode === 'land' || ms.mode === 'wading') && Math.abs(ms.speed) > 0.22;
+    const climbing = moving && ms.mode === 'climbing' && Math.abs(ms.speed) > 0.12;
+    const wading = moving && ms.mode === 'wading' && Math.abs(ms.speed) > 0.15;
+    const swimming = moving && (ms.mode === 'swimming' || ms.mode === 'underwater') && Math.abs(ms.speed) > 0.2;
+    const gaitRate = ms.mode === 'land' || ms.mode === 'wading' ? (ms.sprinting ? 11.5 : 7.5) : 4.2;
+    const gaitPulse = 0.78 + 0.22 * Math.sin(elapsedTime * gaitRate);
+    const rustle = walking
+      ? (ms.sprinting ? 0.07 : 0.032) * Math.min(1, spdN * 1.25) * gaitPulse * (wading ? 0.55 : 1)
+      : climbing
+        ? 0.036 * Math.min(1, spdN * 2.4) * (0.75 + 0.25 * Math.sin(elapsedTime * 5.4))
+        : 0;
+    this.gearRustleGain?.gain.setTargetAtTime(rustle, now, 0.1);
+    this.gearRustleFilter?.frequency.setTargetAtTime(ms.sprinting ? 2350 : 1650, now, 0.18);
+    this.gearLowGain?.gain.setTargetAtTime(
+      walking ? 0.02 * Math.min(1, spdN * 1.2) * gaitPulse : climbing ? 0.018 * Math.min(1, spdN * 2) : 0,
+      now,
+      0.1
+    );
+    const wadeWave = 0.72 + 0.28 * Math.sin(elapsedTime * 4.6 + 0.4);
+    this.wadeFlowGain?.gain.setTargetAtTime(
+      wading ? 0.07 * Math.min(1, Math.abs(ms.speed) / 2.2) * wadeWave : 0,
+      now,
+      0.12
+    );
+    this.wadeFlowFilter?.frequency.setTargetAtTime(760 + Math.min(1, Math.abs(ms.speed) / 3) * 360, now, 0.2);
+    const swimWave = 0.65 + 0.35 * Math.sin(elapsedTime * 3.1);
+    this.swimFlowGain?.gain.setTargetAtTime(
+      swimming ? 0.055 * Math.min(1, Math.abs(ms.speed) / 2.6) * swimWave : 0,
+      now,
+      0.15
+    );
+    this.swimFlowFilter?.frequency.setTargetAtTime(swimming && ms.mode === 'underwater' ? 300 : 480, now, 0.2);
+
+    // Quiet outdoor breathing when sprinting hard, climbing, or winded (muffled/silent while submerged)
+    if (moving && this.submergedFactor < 0.25 && ms.mode !== 'underwater') {
+      const exerting = (ms.sprinting && ms.speed > 2.4) || climbing || ms.stamina < 0.42;
+      if (exerting) {
+        this.exertionBreathTimer -= dt;
+        if (this.exertionBreathTimer <= 0) {
+          const winded = ms.stamina < 0.28;
+          this.exertionBreathTimer = winded ? 1.15 + Math.random() * 0.45 : 1.8 + Math.random() * 0.7;
+          this.playExertedBreath(winded ? 1.0 : 0.62);
+        }
+      } else {
+        this.exertionBreathTimer = Math.max(this.exertionBreathTimer, 0.9);
+      }
+    }
 
     // Authentic 4-stroke outboard motor (quiet serene idle in boat, silenced when exploring outside!)
     const boatAudible = this.inBoat ? 1.0 : 0.0;

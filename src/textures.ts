@@ -95,7 +95,7 @@ function configureTexture(
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = wrap;
   tex.wrapT = wrap;
-  tex.anisotropy = Math.min(8, anisotropy);
+  tex.anisotropy = Math.min(16, anisotropy);
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;

@@ -128,7 +128,7 @@ export interface GraphicsStatus {
 }
 
 export interface EngineCallbacks {
-  onReady: (backend: 'WebGPU' | 'WebGL2', hardware: HardwareEstimate, initial: GraphicsStatus) => void;
+  onReady: (backend: 'WebGPU', hardware: HardwareEstimate, initial: GraphicsStatus) => void;
   onLocationChanged: (id: LocationId) => void;
   onCameraModeChanged: (mode: CameraMode) => void;
   onSpeedChanged: (knots: number) => void;
@@ -147,20 +147,6 @@ export interface EngineCallbacks {
   onPhotoCapture: (name: string, note: string) => void;
   onPointerLockChanged: (locked: boolean) => void;
   onError: (msg: string) => void;
-}
-
-function detectSoftwareGL(): boolean {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return false;
-  }
 }
 
 export class StillwaterEngine {
@@ -191,6 +177,7 @@ export class StillwaterEngine {
   private uLensDirtStrength = uniform(0.6);
   private uMotionBlurStrength = uniform(0.65);
   private uDofStrength = uniform(0.5);
+  private uOnFoot = uniform(0.0);
   private uBlurActive = uniform(1.0);
   private uPrevViewProj = uniform(new THREE.Matrix4());
   private uInvViewProj = uniform(new THREE.Matrix4());
@@ -244,6 +231,7 @@ export class StillwaterEngine {
   private readonly _currViewProjMat = new THREE.Matrix4();
   private _motionHistoryReady = false;
   private _focusDistSmoothed = 8.0;
+  private _onFootSmoothed = 0.0;
 
   private activeLoc: LocationConfig = LOCATIONS[0];
   private sampler: TerrainSampler;
@@ -306,9 +294,7 @@ export class StillwaterEngine {
   private readonly _savedFogColor = new THREE.Color();
   private readonly _underFogColor = new THREE.Color();
 
-  private isSoftwareGl = false;
-  private isWebGPU = false;
-  private hardware: HardwareEstimate = { tier: 'high', gpuLabel: 'Standard GPU', isLowEnd: false, isSoftware: false };
+  private hardware: HardwareEstimate = { tier: 'high', gpuLabel: 'Detecting WebGPU…', isLowEnd: false };
   private presetId: GraphicsPresetId = 'auto';
   private activeTier: QualityTier = 'high';
   private graphicsSettings: GraphicsSettings = clonePreset('high');
@@ -349,45 +335,69 @@ export class StillwaterEngine {
   async init(): Promise<void> {
     if (this.disposed) return;
 
-    this.hardware = estimateHardwareProfile();
-    this.isSoftwareGl = this.hardware.isSoftware || detectSoftwareGL();
-    if (this.presetId === 'auto') {
-      this.activeTier = this.hardware.tier;
-      const base = clonePreset(this.activeTier);
-      base.targetFps = this.graphicsSettings.targetFps;
-      this.graphicsSettings = base;
-      this.autoController = new AutoQualityController(this.activeTier, base.targetFps);
-    } else if (this.presetId !== 'custom') {
-      this.activeTier = this.presetId;
-      const base = clonePreset(this.activeTier);
-      base.targetFps = this.graphicsSettings.targetFps;
-      this.graphicsSettings = base;
-    } else {
-      this.activeTier = 'high';
-    }
-
-    const baseDpr = Math.min(window.devicePixelRatio || 1, this.graphicsSettings.maxPixelRatio);
-    const initScale = Math.max(0.5, Math.min(1.0, this.graphicsSettings.resolutionScale));
-    this.currentAppliedDpr = this.isSoftwareGl
-      ? 1
-      : Math.max(0.5, Math.min(2.0, baseDpr * initScale));
-    const initSize = this.getSafeCanvasSize(this.currentAppliedDpr, true);
-
-    this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(50, initSize.width / initSize.height, 0.3, 620);
-
     try {
+      // Stillwater is WebGPU-only: preflight adapter + device so there is never a WebGL fallback.
+      if (typeof navigator === 'undefined' || !navigator.gpu) {
+        this.cb.onError(
+          'Stillwater requires WebGPU, which this browser does not expose. Open the game in a current WebGPU-capable browser or enable WebGPU and reload.'
+        );
+        return;
+      }
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (this.disposed) return;
+      if (!adapter) {
+        this.cb.onError(
+          'No WebGPU-compatible graphics adapter was found. Update your GPU driver or browser and reload.'
+        );
+        return;
+      }
+
+      this.hardware = estimateHardwareProfile(adapter);
+      if (this.presetId === 'auto') {
+        this.activeTier = this.hardware.tier;
+        const base = clonePreset(this.activeTier);
+        base.targetFps = this.graphicsSettings.targetFps;
+        this.graphicsSettings = base;
+        this.autoController = new AutoQualityController(this.activeTier, base.targetFps);
+      } else if (this.presetId !== 'custom') {
+        this.activeTier = this.presetId;
+        const base = clonePreset(this.activeTier);
+        base.targetFps = this.graphicsSettings.targetFps;
+        this.graphicsSettings = base;
+      } else {
+        this.activeTier = 'high';
+      }
+
+      const baseDpr = Math.min(window.devicePixelRatio || 1, this.graphicsSettings.maxPixelRatio);
+      const initScale = Math.max(0.5, Math.min(1.0, this.graphicsSettings.resolutionScale));
+      this.currentAppliedDpr = Math.max(0.5, Math.min(2.0, baseDpr * initScale));
+      const initSize = this.getSafeCanvasSize(this.currentAppliedDpr, true);
+
+      const device = await adapter.requestDevice();
+      if (this.disposed) {
+        device.destroy();
+        return;
+      }
+
+      this.scene = new THREE.Scene();
+      this.camera = new THREE.PerspectiveCamera(50, initSize.width / initSize.height, 0.3, 620);
+
       this.renderer = new THREE.WebGPURenderer({
-        antialias: !this.isSoftwareGl,
+        // Final presentation goes through our WebGPU RenderPipeline (SMAA/FXAA), so canvas MSAA is unnecessary.
+        antialias: false,
         powerPreference: 'high-performance',
+        device,
       });
+      // Hard-disable Three's internal WebGL fallback path: this engine runs on WebGPU only.
+      (this.renderer as unknown as { _getFallback: null })._getFallback = null;
+
       // Set pixelRatio BEFORE setSize so Math.floor(width * pixelRatio) is always >= 2 pixels
       this.renderer.setPixelRatio(this.currentAppliedDpr);
       this.renderer.setSize(initSize.width, initSize.height);
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = this.activeLoc.sky.exposure;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-      this.renderer.shadowMap.enabled = !this.isSoftwareGl && SHADOW_CONFIG[this.graphicsSettings.shadowQuality].enabled;
+      this.renderer.shadowMap.enabled = SHADOW_CONFIG[this.graphicsSettings.shadowQuality].enabled;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
       await this.renderer.init();
@@ -397,19 +407,21 @@ export class StillwaterEngine {
       }
 
       const backend = this.renderer.backend as { isWebGPUBackend?: boolean; device?: GPUDevice };
-      this.isWebGPU = Boolean(backend?.isWebGPUBackend);
+      if (!backend?.isWebGPUBackend) {
+        throw new Error('WebGPU backend failed to initialize. Stillwater no longer supports WebGL.');
+      }
+      const activeDevice = backend.device ?? device;
 
       // Listen for unexpected WebGPU device loss cleanly
-      if (backend?.device?.lost) {
-        backend.device.lost.then((info) => {
-          if (!this.disposed && info.reason === 'unknown') {
-            this.cb.onError('Graphics device was lost. Please reload the page.');
+      if (activeDevice?.lost) {
+        activeDevice.lost.then((info) => {
+          if (!this.disposed && info.reason !== 'destroyed') {
+            this.cb.onError('The WebGPU device was lost. Please reload the page.');
           }
         });
       }
 
       this.container.appendChild(this.renderer.domElement);
-      this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
 
       const maxAniso = this.renderer.getMaxAnisotropy?.() ?? 4;
       this.textures = buildTextureLibrary(maxAniso);
@@ -424,13 +436,11 @@ export class StillwaterEngine {
       this.buildLocationScene(this.activeLoc);
 
       // WebGPU-native RenderPipeline post-processing (configured by active graphics preset / AA mode)
-      if (!this.isSoftwareGl) {
-        this.rebuildPipeline(this.graphicsSettings.aaMode);
-      }
+      this.rebuildPipeline(this.graphicsSettings.aaMode);
 
       this.applyGraphicsToScene();
       this.bindEvents();
-      this.cb.onReady(this.isWebGPU ? 'WebGPU' : 'WebGL2', this.hardware, {
+      this.cb.onReady('WebGPU', this.hardware, {
         fps: this.graphicsSettings.targetFps,
         activeTier: this.activeTier,
         effectiveSettings: { ...this.graphicsSettings },
@@ -441,12 +451,16 @@ export class StillwaterEngine {
       this.lastTimestamp = performance.now();
       this.tick(this.lastTimestamp);
     } catch (err) {
-      this.cb.onError(err instanceof Error ? err.message : 'Unable to initialize 3D renderer.');
+      this.cb.onError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to initialize the WebGPU renderer. Check that WebGPU is enabled and reload.'
+      );
     }
   }
 
   private rebuildPipeline(aaMode: AntiAliasingMode): void {
-    if (this.isSoftwareGl || !this.renderer) return;
+    if (!this.renderer) return;
     if (this.pipeline) {
       this.pipeline.dispose();
       this.pipeline = null;
@@ -479,6 +493,7 @@ export class StillwaterEngine {
     const uLensDirt = this.uLensDirtStrength;
     const uMotionBlur = this.uMotionBlurStrength;
     const uDof = this.uDofStrength;
+    const uOnFoot = this.uOnFoot;
     const uBlurActive = this.uBlurActive;
     const uPrevViewProj = this.uPrevViewProj;
     const uInvViewProj = this.uInvViewProj;
@@ -513,7 +528,11 @@ export class StillwaterEngine {
       // Restrained cinematic CoC: sharp focal zone around the boat, gentle far-background softness,
       // and only a tiny near blur for very close foreground elements.
       const farCoc = smoothstep(uFocusDist.mul(1.8), uFocusDist.mul(5.5), centerDist);
-      const nearCoc = float(1.0).sub(smoothstep(uFocusDist.mul(0.22), uFocusDist.mul(0.5), centerDist)).mul(0.7);
+      // First-person ground, boots, grass and litter within arm's reach stay tack-sharp (no near blur on foot).
+      const nearCoc = float(1.0)
+        .sub(smoothstep(uFocusDist.mul(0.22), uFocusDist.mul(0.5), centerDist))
+        .mul(0.7)
+        .mul(float(1.0).sub(uOnFoot.mul(0.92)));
       const coc = clamp(max(farCoc, nearCoc).mul(uDof), float(0.0), float(1.0));
       const discRadius = coc.mul(0.0048);
 
@@ -542,7 +561,7 @@ export class StillwaterEngine {
       return sumCol.div(sumW);
     })();
 
-    // 20-tap interleaved-gradient-jittered multi-scale Contact + Horizon AO (inner tight crevices + outer bank grounding)
+    // 20-tap interleaved-gradient-jittered Contact + Horizon AO (inner tight crevices + outer bank grounding)
     const screenSpaceAO = Fn(() => {
       const centerRaw = sceneDepth.sample(screenUV).x;
       const isGeo = float(1.0).sub(smoothstep(float(0.99955), float(0.99992), centerRaw));
@@ -844,13 +863,48 @@ export class StillwaterEngine {
     this.culling.clearScene();
     this.culling.setTerrainSampler(this.sampler);
 
-    // 2. Terrain heightfield + 16-bit baked depth texture + instanced boulders/driftwood
+    // 2. Preview the dry shoreline trailhead so the arrival clearing frames the moored boat cleanly
+    const makeTrailClearings = (trail: TrailheadInfo | null) =>
+      trail
+        ? [
+            { x: trail.shoreX, z: trail.shoreZ, radius: 6.4 },
+            {
+              x: THREE.MathUtils.lerp(trail.shoreX, trail.boatX, 0.48),
+              z: THREE.MathUtils.lerp(trail.shoreZ, trail.boatZ, 0.48),
+              radius: 4.6,
+            },
+            { x: trail.boatX, z: trail.boatZ, radius: 3.6 },
+          ]
+        : undefined;
+    const trailPreview = findTrailhead(loc, this.sampler, [], this.elapsedTime);
+
+    // 2a. Terrain heightfield + 16-bit baked depth texture + instanced boulders/driftwood
     const maxAniso = this.renderer.getMaxAnisotropy?.() ?? 4;
-    this.terrain = createTerrainSystem(loc, this.sampler, this.textures, this.sky.sunDirection, this.atmo, this.culling);
+    this.terrain = createTerrainSystem(
+      loc,
+      this.sampler,
+      this.textures,
+      this.sky.sunDirection,
+      this.atmo,
+      this.culling,
+      makeTrailClearings(trailPreview)
+    );
     this.scene.add(this.terrain.group);
 
+    // 2b. Refine the trailhead using the placed boulders/logs, then open reeds & trees around the corridor
+    const preTrail = findTrailhead(loc, this.sampler, this.terrain.rockObstacles, this.elapsedTime) ?? trailPreview;
+    const trailClearings = makeTrailClearings(preTrail);
+
     // 3. Vegetation (branching trees, cypress knees, Spanish moss, reeds, lily pads, mist, shafts)
-    this.vegetation = createVegetationSystem(loc, this.sampler, this.textures, this.sky.sunDirection, this.culling, this.atmo);
+    this.vegetation = createVegetationSystem(
+      loc,
+      this.sampler,
+      this.textures,
+      this.sky.sunDirection,
+      this.culling,
+      this.atmo,
+      trailClearings
+    );
     this.scene.add(this.vegetation.group);
 
     // Combine collision obstacle lists for smooth boat deflection
@@ -867,7 +921,7 @@ export class StillwaterEngine {
       this.terrain.heightMax,
       this.sky.sunDirection,
       maxAniso,
-      !this.wireframeMode && this.graphicsSettings.reflectionEnabled && this.graphicsSettings.reflectionScale >= 0.75 && !this.isSoftwareGl,
+      !this.wireframeMode && this.graphicsSettings.reflectionEnabled && this.graphicsSettings.reflectionScale >= 0.75,
       this.atmo
     );
     this.scene.add(this.water.mesh);
@@ -900,10 +954,10 @@ export class StillwaterEngine {
 
     // 5. Place boat near a scenic trailhead and start on foot to explore (boat moored nearby to board anytime)
     this.player?.returnToBoat();
-    let trail: TrailheadInfo | null = null;
+    let trail: TrailheadInfo | null = preTrail;
     if (this.boat) {
       this.boat.resetForLocation(loc);
-      trail = findTrailhead(loc, this.sampler, this.obstacles, this.elapsedTime);
+      trail = findTrailhead(loc, this.sampler, this.obstacles, this.elapsedTime) ?? preTrail;
       if (trail) {
         this.boat.setAnchor(trail.boatX, trail.boatZ, trail.heading);
       }
@@ -1097,7 +1151,7 @@ export class StillwaterEngine {
 
     let focus = 12.0;
     if (this.player?.active) {
-      focus = 11.0;
+      focus = 8.5;
     } else if (this.boat) {
       focus = this.boat.cameraMode === 'helm'
         ? 18.0
@@ -1149,7 +1203,7 @@ export class StillwaterEngine {
         this.soundscape.playSplash(0.95);
         this.wildlife?.spawnSplash(this.player.position.x, res.waveY, this.player.position.z, 1.15);
       } else {
-        this.soundscape.playFootstep(false, 0.75);
+        this.soundscape.playFootstep('gravel', 0.75, false, 0);
       }
       this.emitPlayerState();
     }
@@ -1821,7 +1875,7 @@ export class StillwaterEngine {
     if (this.renderer && this.container) {
       const baseDpr = Math.min(window.devicePixelRatio || 1, s.maxPixelRatio);
       const clampedResScale = Math.max(0.5, Math.min(1.0, s.resolutionScale));
-      const targetDpr = this.isSoftwareGl ? 1 : Math.max(0.5, Math.min(2.0, baseDpr * clampedResScale));
+      const targetDpr = Math.max(0.5, Math.min(2.0, baseDpr * clampedResScale));
       if (Math.abs(targetDpr - this.currentAppliedDpr) > 0.015) {
         const size = this.getSafeCanvasSize(targetDpr, false);
         if (size.valid) {
@@ -1835,10 +1889,10 @@ export class StillwaterEngine {
     // 2. Shadows (directional sun map size + vegetation shadow casting)
     const sh = SHADOW_CONFIG[s.shadowQuality];
     if (this.renderer) {
-      this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.wireframeMode && sh.enabled;
+      this.renderer.shadowMap.enabled = !this.wireframeMode && sh.enabled;
     }
-    this.sky?.setShadowQuality(!this.isSoftwareGl && !this.wireframeMode && sh.enabled, sh.mapSize, sh.radius);
-    this.vegetation?.setShadowCasting(!this.isSoftwareGl && !this.wireframeMode && sh.enabled && s.shadowCastFoliage);
+    this.sky?.setShadowQuality(!this.wireframeMode && sh.enabled, sh.mapSize, sh.radius);
+    this.vegetation?.setShadowCasting(!this.wireframeMode && sh.enabled && s.shadowCastFoliage);
 
     // 3. Culling & Level-of-Detail configuration
     this.culling.configure({
@@ -1850,7 +1904,7 @@ export class StillwaterEngine {
 
     // 4. Water planar reflections & shallow caustics (disabled in Wireframe mode to avoid double draw)
     this.water?.applySettings(
-      !this.wireframeMode && s.reflectionEnabled && !this.isSoftwareGl,
+      !this.wireframeMode && s.reflectionEnabled,
       s.reflectionScale,
       s.waterCausticsEnabled
     );
@@ -1898,7 +1952,7 @@ export class StillwaterEngine {
       this.uMotionBlurStrength.value > 0.001 || this.uDofStrength.value > 0.001 ? 1.0 : 0.0;
 
     // 6. Rebuild RenderPipeline only when AA mode topology changes
-    if (!this.isSoftwareGl && this.pipelineAaMode !== s.aaMode) {
+    if (this.pipelineAaMode !== s.aaMode) {
       this.rebuildPipeline(s.aaMode);
     }
   }
@@ -1928,7 +1982,7 @@ export class StillwaterEngine {
   }
 
   private shouldBypassPipeline(): boolean {
-    if (this.wireframeMode || this.isSoftwareGl || !this.pipeline) return true;
+    if (this.wireframeMode || !this.pipeline) return true;
     const s = this.graphicsSettings;
     return (
       s.aaMode === 'off' &&
@@ -1976,30 +2030,6 @@ export class StillwaterEngine {
       this.pipeline.render();
     } else {
       this.renderer.render(this.scene, this.camera);
-    }
-  }
-
-  private scheduleNextSoftwareFrame(): void {
-    const gl = this.renderer.getContext?.() as WebGL2RenderingContext | null;
-    if (gl && typeof gl.fenceSync === 'function') {
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (this.disposed) {
-          if (sync) gl.deleteSync(sync);
-          return;
-        }
-        const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-        if (state === gl.UNSIGNALED) {
-          this.frameId = window.setTimeout(poll, 6);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          this.frameId = window.setTimeout(() => this.tick(performance.now()), 80);
-        }
-      };
-      this.frameId = window.setTimeout(poll, 6);
-    } else {
-      this.frameId = window.setTimeout(() => this.tick(performance.now()), 90);
     }
   }
 
@@ -2077,7 +2107,15 @@ export class StillwaterEngine {
           this.playerInput,
           this.camera,
           {
-            onFootstep: (inWater, intensity) => this.soundscape.playFootstep(inWater, intensity),
+            onFootstep: (step) => {
+              if (step.mode === 'climbing') {
+                this.soundscape.playClimbGrip(step.intensity);
+              } else {
+                this.soundscape.playFootstep(step.surface, step.intensity, step.sprinting, step.side);
+              }
+            },
+            onJump: (_surface, wading) => this.soundscape.playJump(wading),
+            onLand: (surface, intensity) => this.soundscape.playLanding(surface, intensity),
             onSplash: (sx, sy, sz, intensity) => {
               this.soundscape.playSplash(Math.min(1.4, intensity));
               this.wildlife?.spawnSplash(sx, sy, sz, intensity);
@@ -2097,13 +2135,36 @@ export class StillwaterEngine {
           }
         );
 
+        this.soundscape.setMovementState({
+          active: this.player.active,
+          speed: this.player.speed,
+          maxSpeed: 5.9,
+          mode: this.player.mode,
+          sprinting: this.playerInput.sprint,
+          stamina: this.player.stamina,
+        });
+
         if (this.player.mode === 'swimming' || this.player.mode === 'wading') {
           this.water.stampSwimmer(this.player.position.x, this.player.position.z, this.player.speed, dt);
         }
+      } else {
+        this.soundscape.setMovementState({
+          active: false,
+          speed: 0,
+          maxSpeed: 5.9,
+          mode: 'boat',
+          sprinting: false,
+          stamina: 1,
+        });
       }
 
+      this._onFootSmoothed += ((inPlayerMode ? 1.0 : 0.0) - this._onFootSmoothed) * Math.min(1, dt * 4.0);
+      this.uOnFoot.value = this._onFootSmoothed;
       const subFactor = inPlayerMode && this.player ? this.player.submergedFactor : 0;
-      const wetFactor = inPlayerMode && this.player ? this.player.lensWetness : 0;
+      const swimWet = inPlayerMode && this.player ? this.player.lensWetness : 0;
+      // Rain beads lightly across the lens front element while the weather mood is active.
+      const rainBead = this.weather ? this.weather.rainFactor * 0.2 * (1 - subFactor) : 0;
+      const wetFactor = Math.max(swimWet, rainBead);
       const underDepth = inPlayerMode && this.player ? this.player.underwaterDepth : 0;
       this.uSubmerged.value = subFactor;
       this.uUnderwaterDepth.value = underDepth;
@@ -2278,16 +2339,7 @@ export class StillwaterEngine {
       this.emitGraphicsStatus();
     }
 
-    if (this.isSoftwareGl) {
-      this.scheduleNextSoftwareFrame();
-    } else {
-      this.frameId = requestAnimationFrame(this.tick);
-    }
-  };
-
-  private handleContextLost = (e: Event): void => {
-    e.preventDefault();
-    this.cb.onError('Graphics context lost. Please refresh to restore.');
+    this.frameId = requestAnimationFrame(this.tick);
   };
 
   private handleResize = (): void => {
@@ -2539,7 +2591,6 @@ export class StillwaterEngine {
     if (this.renderer?.domElement) {
       this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
       this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
-      this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
       if (this.renderer.domElement.parentElement === this.container) {
         this.container.removeChild(this.renderer.domElement);
       }

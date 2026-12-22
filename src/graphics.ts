@@ -56,7 +56,6 @@ export interface HardwareEstimate {
   tier: QualityTier;
   gpuLabel: string;
   isLowEnd: boolean;
-  isSoftware: boolean;
 }
 
 export const TIER_ORDER: readonly QualityTier[] = [
@@ -83,7 +82,7 @@ export const SHADOW_CONFIG: Record<
   low: { enabled: true, mapSize: 1024, radius: 1.8 },
   medium: { enabled: true, mapSize: 1024, radius: 2.1 },
   high: { enabled: true, mapSize: 2048, radius: 2.4 },
-  ultra: { enabled: true, mapSize: 3072, radius: 2.8 },
+  ultra: { enabled: true, mapSize: 4096, radius: 2.8 },
 };
 
 export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
@@ -222,42 +221,38 @@ export function clonePreset(tier: QualityTier): GraphicsSettings {
 }
 
 /**
- * Estimates starting hardware tier from browser hints and GPU renderer string.
+ * Estimates the starting quality tier from the active WebGPU adapter and browser hints.
+ * The game is WebGPU-only, so no WebGL context or renderer string is ever queried here.
  */
-export function estimateHardwareProfile(): HardwareEstimate {
-  let gpuLabel = 'Standard GPU';
-  let isSoftware = false;
-  let gpuScore = 0;
+export function estimateHardwareProfile(adapter: GPUAdapter | null): HardwareEstimate {
+  let gpuLabel = 'WebGPU adapter';
+  let gpuScore = 2;
 
   try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) {
-      return { tier: 'low', gpuLabel: 'Software / Fallback', isLowEnd: true, isSoftware: true };
+    if (!adapter) {
+      return { tier: 'low', gpuLabel: 'WebGPU unavailable', isLowEnd: true };
     }
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const rawGpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    const info = (adapter as GPUAdapter & {
+      info?: { vendor?: string; architecture?: string; device?: string; description?: string };
+    }).info;
+    const vendor = (info?.vendor || '').trim();
+    const architecture = (info?.architecture || '').trim();
+    const description = (info?.description || info?.device || '').trim();
+    const rawGpu = [description, architecture, vendor].filter(Boolean).join(' ');
 
-    if (/SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rawGpu)) {
-      isSoftware = true;
-      gpuLabel = 'Software GL';
-      return { tier: 'low', gpuLabel, isLowEnd: true, isSoftware: true };
-    }
-
-    // Simplify noisy ANGLE(...) wrappers cleanly for display
-    const cleaned = rawGpu
-      .replace(/^ANGLE\s*\((?:[^,]+,\s*)?/i, '')
-      .replace(/Direct3D\d+.*$/i, '')
-      .replace(/OpenGL.*$/i, '')
-      .replace(/vs_\d+_\d+.*$/i, '')
-      .replace(/\)$/, '')
-      .trim();
-    if (cleaned) {
-      gpuLabel = cleaned.length > 34 ? `${cleaned.slice(0, 32)}…` : cleaned;
+    // Software WebGPU adapters (SwiftShader / llvmpipe) still run, but start at the low tier.
+    if (/swiftshader|llvmpipe|softpipe|software|basic render/i.test(rawGpu)) {
+      return { tier: 'low', gpuLabel: 'Software WebGPU', isLowEnd: true };
     }
 
-    // Rough GPU class heuristics
+    if (description) {
+      gpuLabel = description.length > 34 ? `${description.slice(0, 32)}…` : description;
+    } else if (architecture || vendor) {
+      const label = [vendor, architecture].filter(Boolean).join(' · ');
+      gpuLabel = label.length > 34 ? `${label.slice(0, 32)}…` : label;
+    }
+
+    // Rough GPU class heuristics combining adapter description with architecture / vendor hints
     if (/(RTX\s*(40|30|50)|RX\s*(79|78|69|68)|Apple M[2-4]\s*(Pro|Max|Ultra))/i.test(rawGpu)) {
       gpuScore = 4;
     } else if (/(RTX\s*20|GTX\s*(1660|1070|1080|1650)|RX\s*(66|67|56|57|58|59)|Arc A[57]|Apple M[1-4])/i.test(rawGpu)) {
@@ -266,6 +261,11 @@ export function estimateHardwareProfile(): HardwareEstimate {
       gpuScore = 2;
     } else if (/(Intel|UHD|HD Graphics|Vega\s*[3-8]|Radeon\(TM\)\s*Graphics|GeForce MX|Adreno|Mali|PowerVR)/i.test(rawGpu)) {
       gpuScore = 1;
+    } else if (/nvidia/i.test(vendor) && /turing/i.test(architecture)) {
+      // Turing covers GTX 16-series and RTX 20-series cards
+      gpuScore = 3;
+    } else if (/nvidia/i.test(vendor) && /(ampere|ada|blackwell)/i.test(architecture)) {
+      gpuScore = 4;
     } else {
       gpuScore = 2;
     }
@@ -296,7 +296,6 @@ export function estimateHardwareProfile(): HardwareEstimate {
     tier,
     gpuLabel,
     isLowEnd: tier === 'low',
-    isSoftware,
   };
 }
 

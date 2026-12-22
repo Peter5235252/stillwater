@@ -4,15 +4,16 @@ A photorealistic open-world exploration game across selectable alpine lakes, sno
 
 ## Highlights
 
-- **WebGPU renderer with automatic WebGL2 fallback**, ACES filmic tone mapping, and a custom TSL post-processing pipeline: bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, depth-aware camera motion blur, cinematic near/far depth of field, procedural lens dirt, lens flare with anamorphic streak, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, and film grain. High/Ultra enable the full camera FX stack; each effect has a toggle and strength slider in the Advanced settings panel.
+- **WebGPU-only renderer (no WebGL backend)**, ACES filmic tone mapping, and a custom TSL post-processing pipeline: bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, depth-aware camera motion blur, cinematic near/far depth of field (with tack-sharp first-person near field), procedural lens dirt, rain beads, lens flare with anamorphic streak, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, and film grain. High/Ultra enable the full camera FX stack; each effect has a toggle and strength slider in the Advanced settings panel. Ultra uses a 4K shadow map and 16× anisotropic terrain textures.
 - **Physically based water**: Gerstner swell, planar reflections with wind-slick distortion, Beer-Lambert depth absorption, subsurface crest scattering, caustics, shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
-- **Procedural nature**: heightfield terrain with triplanar materials, forests, cypress knees, Spanish moss, reeds, lily pads, boulders, driftwood, wildlife, weather moods, and a fully procedural soundscape.
+- **Procedural nature & grounded ground detail**: heightfield terrain with dual-octave triplanar soil/rock relief, warm leaf-litter duff shading, textured moss cushions, fallen logs and boulders, forest-floor scatter (curled fallen leaves, pine-needle clusters, forked twigs and river pebbles aligned to the terrain normal), forests, cypress knees, Spanish moss, reeds, lily pads, wildlife, weather moods, and a fully procedural soundscape.
 - **Ten locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, Dusk Lotus Lagoon, Frostpeak Snow Basin, **Eaglehorn Peak** (climbable granite spire), **Sunken Caldera** (volcanic crater lake), and **Redstone Gorge** (red sandstone canyon).
 - **Two game modes selected at the start**:
   - **Exploration** — pure free-roam with landmark discovery and wildlife watching.
   - **Objective** — an **Expedition Journal** with six objectives per environment: climb the summit, photograph local wildlife, chart the deep water, find the grove, chart every landmark, and **make camp** by scavenging 3 driftwood, 2 camp stones and 1 dry tinder around the trailhead, then pressing `B` at the camp clearing to build a flickering campfire (press `B` again to rest and restore stamina/breath).
 - **Field camera & wildlife**: zoom with `Z` for a 4× viewfinder, frame wildlife and press `F` to photograph it. Expanded wildlife includes **White-tailed Deer**, **Mountain Goats**, **Great Blue Herons**, **Great Egrets**, loons, mallards, hawks, dragonflies and fireflies; land animals graze and flee when approached.
-- **Open-world on-foot exploration**: every location starts at a scenic shoreline **trailhead on foot**, with the boat moored a few steps offshore ready to board. Walk along banks, through forests and up mountains; the HUD tracks **landmarks** (summit, deep basin, shoreline, grove) with a compass waypoint and discovery toasts saved between sessions.
+- **Open-world on-foot exploration**: every location starts on **dry ground at a cleared scenic shoreline trailhead**, with the boat moored a few steps offshore ready to board and an unobstructed view across the water. Walk along banks, through forests and up mountains; the HUD tracks **landmarks** (summit, deep basin, shoreline, grove) with a compass waypoint and discovery toasts saved between sessions.
+- **Grounded movement & surface-aware footsteps**: stride-synced head bob and lateral weight shift; layered procedural footsteps for **grass, soil, gravel, rock, snow, mud, shallow water and timber** (weight thud + surface texture + stereo left/right alternation); heavier landings with gear rattle, jump push-off scuffs, granite climbing grips, quiet exertion breathing, and continuous jacket rustle, wading wash and swim-drag beds.
 - **Mountain climbing & stamina**: hiking uphill slows with slope; steep rock faces automatically switch into a dedicated **Climbing** mode with hand-over-hand sway and pull-ups. Sprinting, fast swimming and climbing drain a stamina meter, which recovers while resting or walking.
 - **Go ashore & explore on foot**: near a bank the boat exit action becomes **Go ashore**; in open water it becomes **Swim** and slips you into the water at the surface. Walking into deep water starts swimming, and wading back into the shallows stands you back up.
 - **Realistic swimming**: buoyant wave-following surface swim with stroke roll/bob, wading transitions, Ctrl to dive, Space to swim up, Shift to sprint, and a breath-hold meter that forces a natural ascent when depleted (refills at the surface).
@@ -21,7 +22,7 @@ A photorealistic open-world exploration game across selectable alpine lakes, sno
 ## Requirements
 
 - [Bun](https://bun.sh/) (recommended; the repo ships `bun.lock`) or Node.js 20+
-- A WebGPU-capable browser — **Helium** is the recommended and tested browser. On Linux, if WebGPU does not activate by default, launch Helium with `--enable-unsafe-webgpu` or enable it in `chrome://flags`.
+- A **WebGPU-capable browser** — **Helium** is recommended and tested. WebGL2 is not supported and there is no fallback backend. On Linux, if WebGPU does not activate by default, launch Helium with `--enable-unsafe-webgpu` or enable it in `chrome://flags`.
 
 ## Getting started
 
@@ -32,7 +33,7 @@ bun run dev          # http://localhost:3000
 bun run dev:helium
 ```
 
-Then open <http://localhost:3000> in Helium. If WebGPU is unavailable the app automatically falls back to WebGL2.
+Then open <http://localhost:3000> in Helium. If WebGPU is unavailable, Stillwater shows a clear WebGPU-required message instead of silently falling back to WebGL.
 
 ```sh
 bun run lint         # TypeScript check (tsc --noEmit)
@@ -59,7 +60,7 @@ Steep rock faces ahead switch you into Climbing automatically while you have sta
 | `P` | Autopilot cruise | — |
 | `M` | Mute | Mute |
 | `H` | Toggle HUD | Toggle HUD |
-| `1`–`6` | Switch location | Switch location |
+| `1`–`9` | Switch location (all ten are in the top bar) | Switch location |
 
 Additional controls (weather, sun angle, quality, lens flare toggle, etc.) live in the settings panel at the bottom-right.
 
@@ -79,10 +80,10 @@ src/
   textures.ts      procedural texture library
   wildlife.ts      birds, waterfowl, fireflies, fish
   weather.ts       fog / rain system
-  audio.ts         procedural WebAudio soundscape
+  audio.ts         procedural WebAudio soundscape, surface-aware footsteps & movement layers
   boat.ts          boat physics, model, camera modes
-  player.ts        on-foot / swimming / diving controller
-  graphics.ts      presets, hardware detection, Auto quality controller
+  player.ts        on-foot / swimming / diving / climbing controller and surface detection
+  graphics.ts      presets, WebGPU adapter tier detection, Auto quality controller
   culling.ts       frustum / occlusion culling and LOD management
 ```
 

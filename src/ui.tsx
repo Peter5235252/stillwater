@@ -26,7 +26,7 @@ export interface BoatUIProps {
   onCycleCamera: () => void;
   muted: boolean;
   onToggleMute: () => void;
-  rendererBackend: 'WebGPU' | 'WebGL2';
+  rendererBackend: 'WebGPU';
   sunShift: number;
   onChangeSunShift: (val: number) => void;
   weatherMode: WeatherMode;

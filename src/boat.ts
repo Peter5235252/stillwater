@@ -995,7 +995,7 @@ export function createBoatSystem(
   group.add(motorPivot);
 
   // ---------------------------------------------------------------------------
-  // 7. Dynamic Bow Spray & Stern Mist Billboard Pool (cross-backend WGSL & GLSL, zero gl_PointCoord)
+  // 7. Dynamic Bow Spray & Stern Mist Billboard Pool (native WGSL TSL, zero gl_PointCoord)
   // ---------------------------------------------------------------------------
   const SPRAY_COUNT = 128;
   const sprayPos = new Float32Array(SPRAY_COUNT * 3);

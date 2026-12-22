@@ -49,7 +49,7 @@ export interface TerrainSystem {
 
 /**
  * Generates a high-precision baked heightfield texture (normalized to [heightMin, heightMax])
- * so water optics, depth absorption, shoreline foam, and caustics run identically on WebGPU & WebGL2.
+ * so water optics, depth absorption, shoreline foam, and caustics run natively on WebGPU.
  */
 function bakeHeightmapTexture(
   loc: LocationConfig,
@@ -228,13 +228,13 @@ function buildFallenLogParts(seed: number): { woodGeo: THREE.BufferGeometry; mos
     woodParts.push(stub);
   }
 
-  // Sculpted plush moss cushions clinging along the damp upper ridge of the log
-  for (let m = 0; m < 6; m++) {
-    const mt = 0.14 + m * 0.14 + (rand() - 0.5) * 0.04;
+  // Sculpted plush moss cushions clinging irregularly along the damp upper ridge of the log
+  for (let m = 0; m < 9; m++) {
+    const mt = 0.1 + m * 0.095 + (rand() - 0.5) * 0.035;
     const mp = curve.getPointAt(mt);
-    const cushion = new THREE.SphereGeometry(0.24 + rand() * 0.12, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
-    cushion.scale(1.65 + rand() * 0.8, 0.38 + rand() * 0.2, 0.92 + rand() * 0.25);
-    cushion.translate(mp.x, mp.y + 0.18 + (1 - mt) * 0.07, mp.z + (rand() - 0.5) * 0.05);
+    const cushion = new THREE.SphereGeometry(0.19 + rand() * 0.1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    cushion.scale(1.15 + rand() * 0.5, 0.34 + rand() * 0.18, 0.82 + rand() * 0.24);
+    cushion.translate(mp.x, mp.y + 0.17 + (1 - mt) * 0.06, mp.z + (rand() - 0.5) * 0.09);
     cushion.computeVertexNormals();
     mossParts.push(cushion);
   }
@@ -349,11 +349,23 @@ export function createTerrainSystem(
   textures: TextureLibrary,
   sunDirInit: THREE.Vector3,
   atmo: AtmosphereUniforms,
-  culling?: SceneCullingManager
+  culling?: SceneCullingManager,
+  trailClearings?: Array<{ x: number; z: number; radius: number }>
 ): TerrainSystem {
   const group = new THREE.Group();
   group.name = 'terrain_system';
   const disposables: Array<{ dispose: () => void }> = [];
+  const clearings = trailClearings ?? [];
+  const inClearing = (x: number, z: number, pad = 0): boolean => {
+    for (let i = 0; i < clearings.length; i++) {
+      const c = clearings[i];
+      const dx = x - c.x;
+      const dz = z - c.z;
+      const r = c.radius + pad;
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
+  };
 
   const { texture: heightmapTexture, minH, maxH } = bakeHeightmapTexture(loc, sampler, 512);
   disposables.push(heightmapTexture);
@@ -391,8 +403,11 @@ export function createTerrainSystem(
   const uSunDir = uniform(sunDirInit.clone());
   const uSunTint = uniform(new THREE.Color(loc.sky.sunTint));
   const uWaterScatter = uniform(new THREE.Color(loc.water.shallowColor));
+  const uLitterTint = uniform(
+    new THREE.Color(loc.biome === 'swamp' ? '#5d4a2b' : loc.id === 'redstone-gorge' ? '#8e5e32' : '#7d5a30')
+  );
 
-  // Explicit triplanar rock sampler (compiles identically to WGSL & GLSL with zero UV stretching on steep cliffs)
+  // Explicit triplanar rock sampler (WGSL TSL with zero UV stretching on steep cliffs)
   const triplanarRock = Fn(([wp, wn, scale]: [any, any, any]) => {
     const blend = pow(max(abs(wn), vec3(0.0001)), vec3(4.0));
     const bw = blend.div(max(blend.x.add(blend.y).add(blend.z), float(0.0001)));
@@ -468,6 +483,9 @@ export function createTerrainSystem(
 
     const mNoise = macroVar(wp.xz);
     const soilDetail = triplanarSoil(wp, wn, float(0.16));
+    // Near-field fine grit/needle-dust octave keeps the ground crisp at boot level instead of blurred 1 cm texels
+    const soilFine = triplanarSoil(wp, wn, float(0.66));
+    const soilNear = soilDetail.mul(0.56).add(soilFine.mul(0.44));
     const rockDetail = triplanarRock(wp, wn, uTriScale);
     const rockFine = triplanarRock(wp, wn, uTriScale.mul(3.1));
     const rockTex = rockDetail.mul(0.64).add(rockFine.mul(0.36));
@@ -492,7 +510,9 @@ export function createTerrainSystem(
 
     // Above-water land layers: soil/pine-needle base → moss pockets → rocky scree → steep cliff granite → alpine snow
     const mossBlend = smoothstep(float(0.32), float(0.74), mNoise).mul(float(1.0).sub(smoothstep(float(0.22), float(0.48), slope)));
-    const groundCol = mix(uSoil.rgb, uMoss.rgb, mossBlend.mul(0.85)).mul(soilDetail.mul(1.42).add(0.24)).toVar();
+    // Triplanar soil maps are sRGB-decoded micro-detail; normalize around unity so uSoil drives the true albedo
+    const soilDetailGain = soilNear.mul(3.45).add(0.46);
+    const groundCol = mix(uSoil.rgb, uMoss.rgb, mossBlend.mul(0.85)).mul(soilDetailGain).toVar();
 
     // High-elevation talus / scree transition
     const screeMask = smoothstep(uSnowElev.sub(11.0), uSnowElev.sub(1.0), h).mul(smoothstep(float(0.16), float(0.38), slope));
@@ -507,6 +527,20 @@ export function createTerrainSystem(
     const cliffBase = uRock.rgb.mul(rockTex.mul(1.56).add(0.2)).mul(cavityAO).mul(strataTint);
     const cliffCol = mix(cliffBase, cliffBase.mul(vec3(0.76, 0.86, 0.64)), lichenMask.mul(0.32));
     groundCol.assign(mix(groundCol, cliffCol, rockMask));
+
+    // Warm dappled leaf-litter & pine-needle duff patches on gentle forest soil (matches the 3D litter underfoot)
+    const litterA = sin(wp.x.mul(0.83).add(sin(wp.z.mul(0.61)))).mul(sin(wp.z.mul(1.07).sub(wp.x.mul(0.37)))).mul(0.5).add(0.5);
+    const litterB = sin(wp.x.mul(2.9).sub(wp.z.mul(1.7))).mul(sin(wp.z.mul(3.3).add(wp.x.mul(1.1)))).mul(0.5).add(0.5);
+    const litterNoise = litterA.mul(0.68).add(litterB.mul(0.32));
+    const litterLand = smoothstep(float(-0.02), float(0.22), h);
+    const litterMask = smoothstep(float(0.58), float(0.86), litterNoise)
+      .mul(float(1.0).sub(rockMask))
+      .mul(litterLand)
+      .mul(atmo.realismFactor);
+    const duffCol = groundCol
+      .mul(vec3(1.34, 1.02, 0.7))
+      .add(uLitterTint.rgb.mul(soilFine.mul(1.15).add(0.045)));
+    groundCol.assign(mix(groundCol, duffCol, litterMask.mul(0.62)));
 
     // Snow pockets collecting on flatter upper ridges & north-facing crevices (Alpine Mirror Lake)
     const snowElevMask = smoothstep(uSnowElev.sub(2.8), uSnowElev.add(5.0), h.add(mNoise.sub(0.5).mul(7.0)));
@@ -567,7 +601,12 @@ export function createTerrainSystem(
     const nRock = triplanarNormalOffset(rockSet.normalMap, wp, wn, uTriScale.mul(1.45));
     const nRockFine = triplanarNormalOffset(rockSet.normalMap, wp, wn, uTriScale.mul(3.8));
     const nSoil = triplanarNormalOffset(soilSet.normalMap, wp, wn, float(0.24));
-    const detail = mix(nSoil.mul(0.55), nRock.mul(0.7).add(nRockFine.mul(0.38)), rockMask);
+    const nSoilFine = triplanarNormalOffset(soilSet.normalMap, wp, wn, float(0.82));
+    const detail = mix(
+      nSoil.mul(0.52).add(nSoilFine.mul(0.3)),
+      nRock.mul(0.7).add(nRockFine.mul(0.38)),
+      rockMask
+    );
     // Extra fine procedural grain relief near the camera (grit, wet sand & pebbles)
     const microFade = float(1.0).sub(smoothstep(float(8.0), float(34.0), dist));
     const microN = vec3(
@@ -649,6 +688,7 @@ export function createTerrainSystem(
     const x = (rand() * 2 - 1) * range;
     const z = (rand() * 2 - 1) * range;
     if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < 12) continue;
+    if (inClearing(x, z, 1.8)) continue;
 
     const h = sampler.heightAt(x, z);
     // Concentrate boulders artistically along shallow shoreline, submerged stones, and rocky rises
@@ -766,10 +806,34 @@ export function createTerrainSystem(
       return mix(float(0.86), float(0.22), wet);
     })();
 
+    // Fuzzy, mottled moss cushion: world-space multi-scale greens, damp shadowed crevices & real relief
     const mossCapMat = new THREE.MeshStandardNodeMaterial();
     mossCapMat.color = new THREE.Color('#475c27');
-    mossCapMat.roughness = 0.94;
     mossCapMat.metalness = 0.0;
+    mossCapMat.colorNode = Fn(() => {
+      const wp = positionWorld;
+      const n1 = sin(wp.x.mul(5.7).add(sin(wp.z.mul(4.9)))).mul(sin(wp.z.mul(6.3).sub(wp.y.mul(3.1)))).mul(0.5).add(0.5);
+      const n2 = sin(wp.x.mul(19.3).add(wp.z.mul(13.7))).mul(sin(wp.z.mul(17.1).sub(wp.x.mul(8.3)).add(wp.y.mul(21.0)))).mul(0.5).add(0.5);
+      const n3 = sin(wp.x.mul(53.0).add(wp.y.mul(47.0))).mul(sin(wp.z.mul(59.0).sub(wp.x.mul(31.0)))).mul(0.5).add(0.5);
+      const mossTone = n1.mul(0.5).add(n2.mul(0.32)).add(n3.mul(0.18));
+      const deep = vec3(0.055, 0.075, 0.028);
+      const fresh = vec3(0.19, 0.255, 0.085);
+      const sunlit = vec3(0.30, 0.34, 0.12);
+      const base = mix(deep, fresh, smoothstep(float(0.2), float(0.72), mossTone));
+      const dryTip = smoothstep(float(0.62), float(0.92), mossTone);
+      const col = mix(base, sunlit, dryTip.mul(0.55));
+      const cloud = sampleCloudShadow(wp);
+      return col.mul(mix(float(0.72), float(1.0), cloud));
+    })();
+    mossCapMat.roughnessNode = Fn(() => {
+      const soilR = triplanarRough(soilSet.roughnessMap, positionWorld, normalWorld, float(0.95));
+      return clamp(soilR.mul(0.35).add(0.68), float(0.72), float(0.98));
+    })();
+    mossCapMat.normalNode = Fn(() => {
+      const detail = triplanarNormalOffset(soilSet.normalMap, positionWorld, normalWorld, float(0.85));
+      const perturbedW = normalize(normalWorld.add(detail.mul(0.85)));
+      return normalize(cameraViewMatrix.mul(vec4(perturbedW, float(0.0))).xyz);
+    })();
     disposables.push(logMat, mossCapMat);
 
     const logMatrices: THREE.Matrix4[] = [];
@@ -781,6 +845,7 @@ export function createTerrainSystem(
       const x = (rand() * 2 - 1) * range;
       const z = (rand() * 2 - 1) * range;
       if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < 14) continue;
+      if (inClearing(x, z, 3.4)) continue;
       if (loc.biome === 'swamp' && sampler.channelDistAt(x, z) < 9.5) continue;
       const h = sampler.heightAt(x, z);
       if (h < -0.58 || h > 0.72) continue;

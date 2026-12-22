@@ -40,7 +40,7 @@ export default function App() {
   const [speedKnots, setSpeedKnots] = useState(0);
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [muted, setMuted] = useState(false);
-  const [rendererBackend, setRendererBackend] = useState<'WebGPU' | 'WebGL2'>('WebGPU');
+  const rendererBackend = 'WebGPU' as const;
   const [sunShift, setSunShift] = useState(0);
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('clear');
   const [autopilot, setAutopilot] = useState(false);
@@ -61,9 +61,8 @@ export default function App() {
   const [currentFps, setCurrentFps] = useState<number>(60);
   const [hardware, setHardware] = useState<HardwareEstimate>({
     tier: 'high',
-    gpuLabel: 'Detecting…',
+    gpuLabel: 'Detecting WebGPU…',
     isLowEnd: false,
-    isSoftware: false,
   });
   const [effectiveSettings, setEffectiveSettings] = useState<GraphicsSettings>(
     initialRef.current.preset === 'custom'
@@ -147,8 +146,7 @@ export default function App() {
     const engine = new StillwaterEngine(
       container,
       {
-        onReady: (backend, hw, status) => {
-          setRendererBackend(backend);
+        onReady: (_backend, hw, status) => {
           setHardware(hw);
           setActiveTier(status.activeTier);
           setCurrentFps(status.fps);

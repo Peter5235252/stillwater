@@ -46,6 +46,13 @@ export interface VegetationSystem {
   dispose: () => void;
 }
 
+/** Circular keeper-out zone so trees, reeds and tall grass never obstruct the trailhead view or boat corridor. */
+export interface TrailClearing {
+  x: number;
+  z: number;
+  radius: number;
+}
+
 // Helper to ensure merged BufferGeometries have identical non-indexed attributes
 function normalizeForMerge(raw: THREE.BufferGeometry, keepColor = false): THREE.BufferGeometry {
   const g = raw.index ? raw.toNonIndexed() : raw.clone();
@@ -1113,13 +1120,124 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+/**
+ * Curled ovate fallen leaf lying near the ground plane (indexed, folded along the midrib).
+ * Tiny geometric leaves read crisply at boot level without needing alpha-card sorting.
+ */
+function createFallenLeafGeometry(): THREE.BufferGeometry {
+  const stations = [
+    { t: 0.0, w: 0.008, lift: 0.002 },
+    { t: 0.14, w: 0.034, lift: 0.009 },
+    { t: 0.36, w: 0.054, lift: 0.015 },
+    { t: 0.6, w: 0.049, lift: 0.017 },
+    { t: 0.82, w: 0.03, lift: 0.013 },
+    { t: 1.0, w: 0.002, lift: 0.004 },
+  ];
+  const len = 0.145;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < stations.length; i++) {
+    const st = stations[i];
+    const z = (st.t - 0.5) * len;
+    const yc = 0.008 + Math.sin(st.t * Math.PI) * 0.013 + st.lift * 0.25;
+    const sideY = yc + st.lift * 0.9;
+    const zLag = z - Math.sin(st.t * Math.PI) * 0.008;
+    // center, left edge, right edge
+    positions.push(0, yc + 0.003, z);
+    positions.push(-st.w, sideY, zLag);
+    positions.push(st.w, sideY * 0.94, zLag);
+    uvs.push(0.5, st.t, 0, st.t, 1, st.t);
+    if (i < stations.length - 1) {
+      const a = i * 3;
+      const b = (i + 1) * 3;
+      // left half and right half, pinched into the midrib
+      indices.push(a + 1, a, b, a + 1, b, b + 1);
+      indices.push(a, a + 2, b + 2, a, b + 2, b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Splayed fan of weathered conifer needles lying on the forest floor. */
+function createNeedleLitterGeometry(): THREE.BufferGeometry {
+  const r = mulberry32(8841);
+  const positions: number[] = [];
+  const pushTri = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  };
+  const needles = 7;
+  for (let i = 0; i < needles; i++) {
+    const ang = (i / needles) * Math.PI * 2 + (r() - 0.5) * 0.85;
+    const len = 0.085 + r() * 0.065;
+    const baseR = 0.002 + r() * 0.008;
+    const dx = Math.cos(ang);
+    const dz = Math.sin(ang);
+    const px = -dz;
+    const pz = dx;
+    const bx = dx * baseR;
+    const bz = dz * baseR;
+    const tx = bx + dx * len;
+    const tz = bz + dz * len;
+    const mx = bx + dx * len * 0.56 + px * (r() - 0.5) * 0.018;
+    const mz = bz + dz * len * 0.56 + pz * (r() - 0.5) * 0.018;
+    const y0 = 0.004 + r() * 0.004;
+    const ym = y0 + 0.003 + r() * 0.004;
+    const yt = y0 + 0.001 + r() * 0.006;
+    const hb = 0.0012;
+    const hm = 0.003;
+    // base -> mid quad
+    pushTri(bx - px * hb, y0, bz - pz * hb, bx + px * hb, y0, bz + pz * hb, mx + px * hm, ym, mz + pz * hm);
+    pushTri(bx - px * hb, y0, bz - pz * hb, mx + px * hm, ym, mz + pz * hm, mx - px * hm, ym, mz - pz * hm);
+    // mid -> tip
+    pushTri(mx - px * hm, ym, mz - pz * hm, mx + px * hm, ym, mz + pz * hm, tx, yt, tz);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Small forked fallen twig resting flat on the ground. */
+function createTwigGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const main = new THREE.CylinderGeometry(0.007, 0.014, 0.46, 5, 2);
+  main.rotateZ(Math.PI * 0.5);
+  main.translate(0, 0.016, 0);
+  parts.push(main);
+  const fork = new THREE.CylinderGeometry(0.0035, 0.0075, 0.21, 4, 1);
+  fork.rotateZ(Math.PI * 0.62);
+  fork.rotateY(0.42);
+  fork.translate(0.075, 0.03, 0.055);
+  parts.push(fork);
+  const stub = new THREE.CylinderGeometry(0.003, 0.006, 0.13, 4, 1);
+  stub.rotateZ(Math.PI * 0.43);
+  stub.rotateY(-0.72);
+  stub.translate(-0.105, 0.032, -0.03);
+  parts.push(stub);
+  const merged = safeMerge(parts);
+  // Keep litter geometry position+normal only: matches the leaf/needle buffers so instanceColor is always honored.
+  merged.deleteAttribute('uv');
+  return merged;
+}
+
 export function createVegetationSystem(
   loc: LocationConfig,
   sampler: TerrainSampler,
   textures: TextureLibrary,
   sunDirInit: THREE.Vector3,
   culling?: SceneCullingManager,
-  atmo?: AtmosphereUniforms
+  atmo?: AtmosphereUniforms,
+  trailClearings?: TrailClearing[]
 ): VegetationSystem {
   const group = new THREE.Group();
   group.name = 'vegetation_system';
@@ -1127,6 +1245,17 @@ export function createVegetationSystem(
   const treeObstacles: Array<{ x: number; z: number; radius: number; topY?: number; kind?: 'rock' | 'tree' | 'log' | 'knee' }> = [];
   const atmosphericObjects: THREE.Object3D[] = [];
   const sampleCloudShadow = atmo ? buildCloudShadowSampler(atmo) : null;
+  const clearings = trailClearings ?? [];
+  const inClearing = (x: number, z: number, pad = 0): boolean => {
+    for (let i = 0; i < clearings.length; i++) {
+      const c = clearings[i];
+      const dx = x - c.x;
+      const dz = z - c.z;
+      const r = c.radius + pad;
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
+  };
 
   const veg = loc.vegetation;
   const uTime = uniform(0);
@@ -1418,6 +1547,7 @@ export function createVegetationSystem(
     const x = (rand() * 2 - 1) * range;
     const z = (rand() * 2 - 1) * range;
     if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < (loc.biome === 'swamp' ? 13 : 16)) continue;
+    if (inClearing(x, z, 2.2)) continue;
 
     const h = sampler.heightAt(x, z);
     const slope = sampler.slopeAt(x, z);
@@ -1551,6 +1681,7 @@ export function createVegetationSystem(
         const r = 1.95 + rand() * 4.2;
         const kx = host.x + Math.cos(a) * r;
         const kz = host.z + Math.sin(a) * r;
+        if (inClearing(kx, kz, 0.6)) continue;
         if (sampler.channelDistAt(kx, kz) < 7.0) continue;
         const kh = sampler.heightAt(kx, kz);
         if (kh > 0.65 || kh < -1.4) continue;
@@ -1663,6 +1794,7 @@ export function createVegetationSystem(
       const x = (rand() * 2 - 1) * range;
       const z = (rand() * 2 - 1) * range;
       if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < 9.5) continue;
+      if (inClearing(x, z, 1.4)) continue;
       if (loc.biome === 'swamp' && sampler.channelDistAt(x, z) < 7.2) continue;
 
       const h = sampler.heightAt(x, z);
@@ -1920,6 +2052,7 @@ export function createVegetationSystem(
       const x = (rand() * 2 - 1) * range;
       const z = (rand() * 2 - 1) * range;
       if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < 7) continue;
+      if (inClearing(x, z, 0.3)) continue;
       const h = sampler.heightAt(x, z);
       if (h < 0.16) continue;
       const maxH = loc.biome === 'swamp' ? 2.6 : 5.4;
@@ -1954,6 +2087,190 @@ export function createVegetationSystem(
       grassIM.computeBoundingSphere();
       group.add(grassIM);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Grounded Forest-Floor Litter: fallen leaves, conifer needles, forked twigs & pebbles.
+  // These tiny instanced meshes sit directly on the terrain beneath the player's feet,
+  // breaking up smooth ground at close range and matching the surface footsteps you hear.
+  // ---------------------------------------------------------------------------
+  {
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const nVec = new THREE.Vector3();
+    const snowbound = loc.id === 'frostpeak-basin' || loc.id === 'eaglehorn-peak';
+    const maxLitterH = Math.min(loc.terrain.snowElevation - 2.8, loc.biome === 'swamp' ? 3.5 : 10.5);
+    const litterRange = loc.biome === 'swamp' ? 64 : 70;
+
+    type LitterConfig = {
+      name: string;
+      count: number;
+      palette: string[];
+      minH: number;
+      maxH: number;
+      maxSlope: number;
+      scaleMin: number;
+      scaleMax: number;
+      scalePow: number;
+      sxJitter: number;
+      syMin: number;
+      syMax: number;
+      lift: number;
+      tilt: number;
+      castShadow?: boolean;
+    };
+
+    const addLitterLayer = (geo: THREE.BufferGeometry, mat: THREE.Material, cfg: LitterConfig) => {
+      if (cfg.count <= 0) return;
+      const mats: THREE.Matrix4[] = [];
+      const cols: THREE.Color[] = [];
+      let attempts = 0;
+      while (mats.length < cfg.count && attempts < cfg.count * 22) {
+        attempts++;
+        const x = loc.spawnX + (rand() * 2 - 1) * litterRange;
+        const z = loc.spawnZ + (rand() * 2 - 1) * litterRange;
+        const h = sampler.heightAt(x, z);
+        if (h < cfg.minH || h > cfg.maxH) continue;
+        if (sampler.slopeAt(x, z) > cfg.maxSlope) continue;
+        if (loc.biome === 'swamp' && sampler.channelDistAt(x, z) < 4.5) continue;
+        // Keep a tiny clear patch right at the trailhead so the first step lands cleanly
+        if (Math.hypot(x - loc.spawnX, z - loc.spawnZ) < 0.8) continue;
+
+        const sc = cfg.scaleMin + Math.pow(rand(), cfg.scalePow) * (cfg.scaleMax - cfg.scaleMin);
+        const sy = sc * (cfg.syMin + rand() * (cfg.syMax - cfg.syMin));
+        const sx = sc * (1 - cfg.sxJitter * 0.5 + rand() * cfg.sxJitter);
+        const sz = sc * (1 - cfg.sxJitter * 0.35 + rand() * cfg.sxJitter * 0.7);
+
+        // Align to the local terrain normal so leaves, twigs and pebbles hug slopes naturally
+        const e = 0.55;
+        const hx = (sampler.heightAt(x + e, z) - sampler.heightAt(x - e, z)) / (2 * e);
+        const hz = (sampler.heightAt(x, z + e) - sampler.heightAt(x, z - e)) / (2 * e);
+        nVec.set(-hx, 1, -hz).normalize();
+
+        dummy.position.set(x, h + cfg.lift, z);
+        dummy.quaternion.setFromUnitVectors(upVec, nVec);
+        dummy.rotateY(rand() * Math.PI * 2);
+        if (cfg.tilt > 0) {
+          dummy.rotateX((rand() - 0.5) * cfg.tilt);
+          dummy.rotateZ((rand() - 0.5) * cfg.tilt);
+        }
+        dummy.scale.set(sx, sy, sz);
+        dummy.updateMatrix();
+        mats.push(dummy.matrix.clone());
+
+        instColor.set(cfg.palette[Math.floor(rand() * cfg.palette.length)]);
+        instColor.multiplyScalar(0.78 + rand() * 0.44);
+        cols.push(instColor.clone());
+      }
+      if (mats.length === 0) {
+        geo.dispose();
+        mat.dispose();
+        return;
+      }
+      const im = new THREE.InstancedMesh(geo, mat, mats.length);
+      im.name = cfg.name;
+      for (let i = 0; i < mats.length; i++) {
+        im.setMatrixAt(i, mats[i]);
+        im.setColorAt(i, cols[i]);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.receiveShadow = true;
+      im.castShadow = Boolean(cfg.castShadow);
+      im.computeBoundingSphere();
+      group.add(im);
+      disposables.push(geo, mat);
+    };
+
+    const makeLitterMat = (roughness: number) => {
+      const m = new THREE.MeshStandardNodeMaterial();
+      m.roughness = roughness;
+      m.metalness = 0.0;
+      m.side = THREE.DoubleSide;
+      return m;
+    };
+
+    // Warm autumn leaf palette tuned to each biome's terrain tones
+    const leafPalette =
+      loc.biome === 'swamp'
+        ? ['#5f4d2c', '#6d5a34', '#514126', '#766036', '#453622', '#84693c']
+        : loc.id === 'redstone-gorge'
+          ? ['#80572e', '#8e6334', '#6d4728', '#79502c', '#5e3e25', '#8a6438']
+          : ['#63452a', '#6f4f2e', '#543b25', '#785a36', '#483624', '#665132', '#5c3f28'];
+    const leafCount = snowbound ? 0 : loc.id === 'redstone-gorge' ? 2000 : 3600;
+    addLitterLayer(createFallenLeafGeometry(), makeLitterMat(0.8), {
+      name: 'litter_fallen_leaves',
+      count: leafCount,
+      palette: leafPalette,
+      minH: 0.24,
+      maxH: maxLitterH,
+      maxSlope: 0.36,
+      scaleMin: 0.78,
+      scaleMax: 1.5,
+      scalePow: 1.55,
+      sxJitter: 0.45,
+      syMin: 1,
+      syMax: 1,
+      lift: 0.011,
+      tilt: 0.24,
+    });
+
+    const needleCount = snowbound || loc.biome === 'swamp' || loc.id === 'redstone-gorge' ? 0 : 3200;
+    addLitterLayer(createNeedleLitterGeometry(), makeLitterMat(0.86), {
+      name: 'litter_pine_needles',
+      count: needleCount,
+      palette: ['#7c5a2f', '#684927', '#8c693b', '#5e4326', '#826135'],
+      minH: 0.24,
+      maxH: maxLitterH,
+      maxSlope: 0.4,
+      scaleMin: 0.55,
+      scaleMax: 1.1,
+      scalePow: 1.45,
+      sxJitter: 0.5,
+      syMin: 1,
+      syMax: 1,
+      lift: 0.009,
+      tilt: 0.1,
+    });
+
+    addLitterLayer(createTwigGeometry(), makeLitterMat(0.9), {
+      name: 'litter_twigs',
+      count: snowbound ? 260 : 820,
+      palette: ['#423022', '#533b28', '#382a20', '#5e432c', '#493526'],
+      minH: 0.24,
+      maxH: maxLitterH + 1.2,
+      maxSlope: 0.42,
+      scaleMin: 0.4,
+      scaleMax: 1.0,
+      scalePow: 1.8,
+      sxJitter: 0.35,
+      syMin: 0.75,
+      syMax: 1.15,
+      lift: 0.016,
+      tilt: 0.2,
+    });
+
+    const pebbleCount = snowbound ? 900 : 1250;
+    const pebbleGeo = new THREE.DodecahedronGeometry(1, 0);
+    pebbleGeo.deleteAttribute('uv');
+    const pebbleMat = makeLitterMat(0.9);
+    pebbleMat.color = new THREE.Color('#4c4842');
+    addLitterLayer(pebbleGeo, pebbleMat, {
+      name: 'litter_pebbles',
+      count: pebbleCount,
+      // Light multipliers: with the dark base material these resolve to natural river-stone greys
+      palette: ['#d8d4cc', '#c4beb2', '#b8b2a8', '#e0d8ca', '#c9c2b4', '#a8a298'],
+      minH: 0.2,
+      maxH: maxLitterH + 2.4,
+      maxSlope: 0.52,
+      scaleMin: 0.013,
+      scaleMax: 0.06,
+      scalePow: 2.5,
+      sxJitter: 0.55,
+      syMin: 0.38,
+      syMax: 0.78,
+      lift: 0.005,
+      tilt: 0.18,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -2007,6 +2324,7 @@ export function createVegetationSystem(
       const cx = (rand() * 2 - 1) * range;
       const cz = (rand() * 2 - 1) * range;
       if (Math.hypot(cx - loc.spawnX, cz - loc.spawnZ) < 10) continue;
+      if (inClearing(cx, cz, 0.6)) continue;
       if (loc.biome === 'swamp' && sampler.channelDistAt(cx, cz) < 6.5) continue;
       const ch = sampler.heightAt(cx, cz);
       if (ch > -0.18 || ch < -1.85) continue;
@@ -2223,7 +2541,7 @@ export function createVegetationSystem(
   }
 
   // ---------------------------------------------------------------------------
-  // Sunlit Drifting Pollen / Mist Motes (crossed radial-glow quads — crisp on WebGPU & WebGL2!)
+  // Sunlit Drifting Pollen / Mist Motes (crossed radial-glow quads — crisp native WebGPU TSL)
   // ---------------------------------------------------------------------------
   if (veg.pollenCount > 0) {
     const qA = new THREE.PlaneGeometry(0.16, 0.16);

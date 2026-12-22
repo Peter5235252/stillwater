@@ -2,7 +2,7 @@
   "name": "stillwater",
   "private": true,
   "version": "0.2.0",
-  "description": "Photorealistic interactive WebGPU boat riding experience across selectable alpine lake and southern swamp environments with TSL water optics, planar reflections, and procedural nature.",
+  "description": "Photorealistic WebGPU-only open-world wilderness exploration across alpine lakes, snowbound peaks, canyons and southern swamps with TSL water optics, grounded movement audio, and procedural nature.",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",

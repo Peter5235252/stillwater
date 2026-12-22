@@ -212,7 +212,7 @@ export function buildCloudShadowSampler(atmo: AtmosphereUniforms) {
  * bayou water surfaces, and valley hollows naturally hold luminous sunlit mist while
  * high granite ridges cut cleanly into the sky.
  *
- * Compiles identically to WGSL (WebGPU) and GLSL (WebGL2).
+ * Compiles directly to WGSL for the WebGPU backend.
  */
 export function buildVolumetricFogApplier(atmo: AtmosphereUniforms) {
   return Fn(([surfaceColor]: [any]) => {
