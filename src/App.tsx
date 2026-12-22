@@ -73,6 +73,7 @@ export default function App() {
   const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPresetId>(initialRef.current.preset);
   const [activeTier, setActiveTier] = useState<QualityTier>('high');
   const [currentFps, setCurrentFps] = useState<number>(60);
+  const [renderScale, setRenderScale] = useState<number>(1);
   const [hardware, setHardware] = useState<HardwareEstimate>({
     tier: 'high',
     gpuLabel: 'Detecting WebGPU…',
@@ -289,6 +290,7 @@ export default function App() {
           setCurrentFps(status.fps);
           setEffectiveSettings(status.effectiveSettings);
           setCullingStats(status.cullingStats);
+          setRenderScale(status.renderScale);
           setReady(true);
         },
         onLocationChanged: (id) => setActiveLocation(id),
@@ -299,6 +301,7 @@ export default function App() {
           setActiveTier(status.activeTier);
           setEffectiveSettings(status.effectiveSettings);
           setCullingStats(status.cullingStats);
+          setRenderScale(status.renderScale);
         },
         onTransitionChange: (isFading) => setFading(isFading),
         onMuteChanged: (isMuted) => setMuted(isMuted),
@@ -521,6 +524,7 @@ export default function App() {
           graphicsPreset={graphicsPreset}
           activeTier={activeTier}
           currentFps={currentFps}
+          renderScale={renderScale}
           hardware={hardware}
           effectiveSettings={effectiveSettings}
           onSelectPreset={handleSelectPreset}

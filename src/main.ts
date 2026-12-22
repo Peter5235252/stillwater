@@ -29,8 +29,12 @@ import {
   perspectiveDepthToViewZ,
   renderOutput,
   If,
+  mrt,
+  output as outputNode,
+  velocity as velocityNode,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { taau } from 'three/addons/tsl/display/TAAUNode.js';
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { smaa } from 'three/addons/tsl/display/SMAANode.js';
@@ -136,6 +140,8 @@ export interface GraphicsStatus {
   effectiveSettings: GraphicsSettings;
   hardware: HardwareEstimate;
   cullingStats: CullingStats;
+  /** Current internal TAAU render scale (1 = full resolution) */
+  renderScale: number;
 }
 
 export interface EngineCallbacks {
@@ -174,6 +180,13 @@ export class StillwaterEngine {
   private camera!: THREE.PerspectiveCamera;
   private pipeline: THREE.RenderPipeline | null = null;
   private bloomNode: ReturnType<typeof bloom> | null = null;
+  private scenePass: ReturnType<typeof pass> | null = null;
+  private taaNode: ReturnType<typeof taau> | null = null;
+  private dynamicResScale = 1.0;
+  private dynamicResFrameAvg = 16.67;
+  private dynamicResDownTimer = 0;
+  private dynamicResUpTimer = 0;
+  private dynamicResWarmup = 2.0;
   private uSaturation = uniform(1.04);
   private uContrast = uniform(1.05);
   private uSunScreenPos = uniform(new THREE.Vector2(0.5, 0.3));
@@ -504,6 +517,7 @@ export class StillwaterEngine {
         effectiveSettings: { ...this.graphicsSettings },
         hardware: this.hardware,
         cullingStats: { ...this.culling.getStats() },
+        renderScale: this.currentInternalRenderScale(),
       });
 
       this.lastTimestamp = performance.now();
@@ -524,12 +538,38 @@ export class StillwaterEngine {
       this.pipeline = null;
       this.bloomNode = null;
     }
+    if (this.taaNode) {
+      this.taaNode.dispose();
+      this.taaNode = null;
+    }
+    if (this.scenePass) {
+      this.scenePass.dispose();
+      this.scenePass = null;
+    }
     this.pipelineAaMode = aaMode;
+    this.dynamicResScale = 1.0;
+    this.dynamicResFrameAvg = 1000 / this.graphicsSettings.targetFps;
+    this.dynamicResDownTimer = 0;
+    this.dynamicResUpTimer = 0;
+    this.dynamicResWarmup = 1.6;
 
     const pipeline = new THREE.RenderPipeline(this.renderer);
     const scenePass = pass(this.scene, this.camera);
+    this.scenePass = scenePass;
     const sceneColor = scenePass.getTextureNode('output');
     const sceneDepth = scenePass.getTextureNode('depth');
+    let beautyColor = sceneColor;
+    if (aaMode === 'taa') {
+      // MRT: beauty + per-pixel velocity -> jittered temporal resolve + adaptive-resolution upscale
+      scenePass.setMRT(mrt({ output: outputNode, velocity: velocityNode }));
+      const sceneVelocity = scenePass.getTextureNode('velocity');
+      const taa = taau(sceneColor, sceneDepth, sceneVelocity, this.camera);
+      taa.currentFrameWeight = 0.085;
+      taa.maxVelocityLength = 48;
+      this.taaNode = taa;
+      beautyColor = taa.getTextureNode() as unknown as typeof sceneColor;
+    }
+    scenePass.setResolutionScale(aaMode === 'taa' ? this.dynamicResScale : 1);
 
     const uSunPos = this.uSunScreenPos;
     const uRayColor = this.uSunRayColor;
@@ -594,7 +634,7 @@ export class StillwaterEngine {
       const coc = clamp(max(farCoc, nearCoc).mul(uDof), float(0.0), float(1.0));
       const discRadius = coc.mul(0.0048);
 
-      const sumCol = sceneColor.sample(screenUV).rgb.toVar();
+      const sumCol = beautyColor.sample(screenUV).rgb.toVar();
       const sumW = float(1.0).toVar();
 
       If(uBlurActive.greaterThan(0.001), () => {
@@ -610,7 +650,7 @@ export class StillwaterEngine {
           const discOffset = vec2(cos(ang).mul(uInvAspect), sin(ang)).mul(discRadius).mul(rad);
           const lineOffset = velocity.mul(idx.div(9.0).sub(0.5));
           const sUV = clamp(screenUV.add(discOffset).add(lineOffset), vec2(0.001, 0.001), vec2(0.999, 0.999));
-          sumCol.addAssign(sceneColor.sample(sUV).rgb);
+          sumCol.addAssign(beautyColor.sample(sUV).rgb);
           sumW.addAssign(1.0);
           idx.addAssign(1.0);
         });
@@ -679,7 +719,7 @@ export class StillwaterEngine {
         const sUV = clamp(curUV, vec2(0.001, 0.001), vec2(0.999, 0.999));
         const rawDepth = sceneDepth.sample(sUV).x;
         const skyMask = smoothstep(float(0.9995), float(0.99994), rawDepth);
-        const sCol = sceneColor.sample(sUV).rgb;
+        const sCol = beautyColor.sample(sUV).rgb;
         const sLum = min(dot(sCol, vec3(0.2126, 0.7152, 0.0722)), float(2.2));
         const brightGate = smoothstep(float(0.32), float(1.25), sLum);
         accum.addAssign(skyMask.mul(brightGate.mul(0.65).add(0.35)).mul(sLum).mul(illumDecay));
@@ -738,7 +778,7 @@ export class StillwaterEngine {
     });
 
     this.bloomNode = bloom(
-      sceneColor,
+      beautyColor,
       this.activeLoc.sky.bloomStrength * (this.graphicsSettings.bloomEnabled ? this.graphicsSettings.bloomStrength : 0.0),
       0.32,
       this.activeLoc.sky.bloomThreshold
@@ -747,11 +787,11 @@ export class StillwaterEngine {
     const occluded = preFilteredScene.rgb.mul(screenSpaceAO());
     // Subtle warm photographic halation glow strictly on extreme HDR highlights (solar disk & water sparkles)
     const bloomRgb = this.bloomNode.rgb.mul(uBloomMult);
-    const halation = bloomRgb.mul(vec3(1.08, 0.94, 0.82)).mul(smoothstep(float(0.35), float(1.3), dot(bloomRgb, vec3(0.2126, 0.7152, 0.0722)))).mul(0.22);
+    const halation = bloomRgb.mul(vec3(1.08, 0.94, 0.82)).mul(smoothstep(float(0.35), float(1.3), dot(bloomRgb, vec3(0.2126, 0.7152, 0.0722)))).mul(0.16);
     const flareColor = lensFlare();
     // Photographic lens dirt: dusty smudges scatter bloom & flare across the front element
     const dirt = texture(this.textures.lensDirt, screenUV).rgb;
-    const lensDirtGlow = bloomRgb.mul(dirt).mul(uLensDirt.mul(2.6)).add(flareColor.mul(dirt).mul(uLensDirt.mul(1.8)));
+    const lensDirtGlow = bloomRgb.mul(dirt).mul(uLensDirt.mul(2.2)).add(flareColor.mul(dirt).mul(uLensDirt.mul(1.5)));
     const combined = occluded.add(bloomRgb).add(halation).add(volumetricSunRays()).add(flareColor).add(lensDirtGlow);
 
     // Gentle filmic highlight shoulder retains cloud & sun-glint cream detail before ACES
@@ -759,15 +799,17 @@ export class StillwaterEngine {
     const balanced = saturation(rolled, this.uSaturation);
     const contrasted = pow(max(balanced, vec3(0.0001)), vec3(this.uContrast));
 
-    // Subtle photographic split-toning: velvety breathable cool shadows + warm sunlit highlights
+    // Cinematic filmic grade: cool breathable shadows, warm sunlit highlights, restrained highlight saturation
     const lum = clamp(dot(contrasted, vec3(0.2126, 0.7152, 0.0722)), float(0.0), float(1.0));
-    const shadowWeight = float(1.0).sub(smoothstep(float(0.0), float(0.42), lum));
-    const highWeight = smoothstep(float(0.48), float(1.0), lum);
-    // Medium-format film toe prevents deep shadowed banks from crushing to harsh digital black
-    const velvetBase = contrasted.add(vec3(0.008, 0.01, 0.012).mul(shadowWeight.mul(0.85)));
+    const shadowWeight = float(1.0).sub(smoothstep(float(0.0), float(0.45), lum));
+    const highWeight = smoothstep(float(0.5), float(1.0), lum);
+    // Film-like highlight desaturation keeps bright clouds/sun-glint from turning monochrome sepia
+    const filmicBase = mix(contrasted, vec3(lum), highWeight.mul(0.16));
+    // Subtle cool toe prevents shadowed banks from crushing to harsh digital black
+    const velvetBase = filmicBase.add(vec3(0.006, 0.011, 0.015).mul(shadowWeight.mul(0.9)));
     const splitToned = velvetBase
-      .mul(mix(vec3(1.0), vec3(0.958, 0.986, 1.03), shadowWeight.mul(0.45)))
-      .mul(mix(vec3(1.0), vec3(1.028, 1.008, 0.972), highWeight.mul(0.36)));
+      .mul(mix(vec3(1.0), vec3(0.885, 0.96, 1.115), shadowWeight.mul(0.56)))
+      .mul(mix(vec3(1.0), vec3(1.072, 1.016, 0.94), highWeight.mul(0.5)));
 
     // Delicate optical lens vignette
     const vigCoord = screenUV.sub(vec2(0.5, 0.5)).mul(2.0);
@@ -871,6 +913,7 @@ export class StillwaterEngine {
   private buildLocationScene(loc: LocationConfig): void {
     this.activeLoc = loc;
     this.resetCameraFxHistory();
+    this.dynamicResWarmup = Math.max(this.dynamicResWarmup, 2.0);
     this.shoreCheckTimer = 0;
     this.shoreNearby = false;
     this.sampler = createTerrainSampler(loc);
@@ -889,7 +932,14 @@ export class StillwaterEngine {
     this.sky.updateSun(this.sunShift);
     this.sky.updateShadowFocus(loc.spawnX, loc.spawnZ);
     this.sky.setFogForScene(this.scene);
-    this.scene.add(this.sky.mesh, this.sky.sunLight, this.sky.sunLight.target, this.sky.hemiLight);
+    this.scene.add(
+      this.sky.mesh,
+      this.sky.sunLight,
+      this.sky.sunLight.target,
+      this.sky.fillLight,
+      this.sky.fillLight.target,
+      this.sky.hemiLight
+    );
     this.sky.bakeEnvironment(this.renderer, this.scene);
 
     // Sync shared analytic volumetric atmosphere & sun-ray uniforms
@@ -1284,7 +1334,14 @@ export class StillwaterEngine {
       this.terrain = null;
     }
     if (this.sky) {
-      this.scene.remove(this.sky.mesh, this.sky.sunLight, this.sky.sunLight.target, this.sky.hemiLight);
+      this.scene.remove(
+        this.sky.mesh,
+        this.sky.sunLight,
+        this.sky.sunLight.target,
+        this.sky.fillLight,
+        this.sky.fillLight.target,
+        this.sky.hemiLight
+      );
       this.sky.dispose();
       this.sky = null;
     }
@@ -2154,6 +2211,19 @@ export class StillwaterEngine {
     this.emitGraphicsStatus();
   }
 
+  private applySharpenUniforms(): void {
+    const s = this.graphicsSettings;
+    this.uSharpenMix.value = s.sharpenEnabled ? 1.0 : 0.0;
+    // Compensate TAAU dynamic-resolution upscaling with a gentle extra RCAS sharpen boost
+    const dynamicBoost =
+      s.aaMode === 'taa' && s.dynamicResolutionEnabled
+        ? Math.max(0, 1 - this.dynamicResScale) * 0.22
+        : 0;
+    const strength = Math.max(0, Math.min(1, s.sharpenStrength + dynamicBoost));
+    // Map user-friendly 0..1 strength to AMD FidelityFX RCAS lobe (2.0 = off, 0.25 = sharp)
+    this.uSharpenLobe.value = 1.85 - strength * 1.55;
+  }
+
   private applyGraphicsToScene(): void {
     const s = this.graphicsSettings;
 
@@ -2221,9 +2291,7 @@ export class StillwaterEngine {
       this.bloomNode.strength.value = this.activeLoc.sky.bloomStrength * (s.bloomEnabled ? s.bloomStrength : 0.0);
     }
     this.uChromaticStrength.value = s.chromaticEnabled ? s.chromaticStrength : 0.0;
-    this.uSharpenMix.value = s.sharpenEnabled ? 1.0 : 0.0;
-    // Map user-friendly 0..1 strength to AMD FidelityFX RCAS lobe (2.0 = off, 0.25 = sharp)
-    this.uSharpenLobe.value = 1.85 - Math.max(0, Math.min(1, s.sharpenStrength)) * 1.55;
+    this.applySharpenUniforms();
     this.uFilmGrainToggle.value = s.filmGrainEnabled ? 1.0 : 0.0;
     // Motion-blur history is handled per-frame in tick() via updateCameraHistory()
     this.uFlareMult.value =
@@ -2252,7 +2320,13 @@ export class StillwaterEngine {
       effectiveSettings: { ...this.graphicsSettings },
       hardware: this.hardware,
       cullingStats: { ...this.culling.getStats() },
+      renderScale: this.currentInternalRenderScale(),
     });
+  }
+
+  private currentInternalRenderScale(): number {
+    const s = this.graphicsSettings;
+    return s.aaMode === 'taa' && s.dynamicResolutionEnabled ? this.dynamicResScale : 1;
   }
 
   setTouchThrottle(v: number): void {
@@ -2304,6 +2378,60 @@ export class StillwaterEngine {
       };
     }
     return { width: Math.max(minCss, rawW), height: Math.max(minCss, rawH), valid: false };
+  }
+
+  private updateDynamicResolution(rawFrameMs: number): void {
+    if (!this.scenePass) return;
+    const s = this.graphicsSettings;
+    if (s.aaMode !== 'taa' || !s.dynamicResolutionEnabled || this.wireframeMode || this.transitioning) {
+      if (this.dynamicResScale !== 1) {
+        this.dynamicResScale = 1;
+        this.scenePass.setResolutionScale(1);
+        this.applySharpenUniforms();
+      }
+      this.dynamicResDownTimer = 0;
+      this.dynamicResUpTimer = 0;
+      return;
+    }
+    if (rawFrameMs > 140) return; // ignore shader-compile / GC hitches
+    const dt = rawFrameMs * 0.001;
+    if (this.dynamicResWarmup > 0) {
+      this.dynamicResWarmup -= dt;
+      this.dynamicResFrameAvg = rawFrameMs;
+      return;
+    }
+    this.dynamicResFrameAvg += (rawFrameMs - this.dynamicResFrameAvg) * 0.07;
+    const targetMs = 1000 / s.targetFps;
+    const avg = this.dynamicResFrameAvg;
+    // Wide hysteresis band avoids resolution oscillation around the target frame rate
+    if (avg > targetMs * 1.2) {
+      this.dynamicResDownTimer += dt;
+      this.dynamicResUpTimer = 0;
+      if (this.dynamicResDownTimer > 0.9) {
+        this.dynamicResDownTimer = 0;
+        const next = Math.max(0.54, Math.round((this.dynamicResScale - 0.05) * 100) / 100);
+        if (next < this.dynamicResScale) {
+          this.dynamicResScale = next;
+          this.scenePass.setResolutionScale(next);
+          this.applySharpenUniforms();
+        }
+      }
+    } else if (avg < targetMs * 1.1) {
+      this.dynamicResUpTimer += dt;
+      this.dynamicResDownTimer = 0;
+      if (this.dynamicResUpTimer > 2.6) {
+        this.dynamicResUpTimer = 0;
+        const next = Math.min(1.0, Math.round((this.dynamicResScale + 0.04) * 100) / 100);
+        if (next > this.dynamicResScale) {
+          this.dynamicResScale = next;
+          this.scenePass.setResolutionScale(next);
+          this.applySharpenUniforms();
+        }
+      }
+    } else {
+      this.dynamicResDownTimer = Math.max(0, this.dynamicResDownTimer - dt * 0.5);
+      this.dynamicResUpTimer = Math.max(0, this.dynamicResUpTimer - dt * 0.5);
+    }
   }
 
   private renderOnce(): void {
@@ -2717,6 +2845,8 @@ export class StillwaterEngine {
     this.renderOnce();
     this.flushPendingPhoto();
 
+    this.updateDynamicResolution(rawFrameMs);
+
     // Smart FPS-driven Auto quality adjuster (skips tab hidden & transition frames)
     if (this.presetId === 'auto' && !this.transitioning && !document.hidden) {
       const res = this.autoController.tick(rawFrameMs);
@@ -3026,6 +3156,8 @@ export class StillwaterEngine {
     this.boat?.dispose();
     this.textures?.dispose();
     this.soundscape.dispose();
+    this.taaNode?.dispose();
+    this.scenePass?.dispose();
     this.pipeline?.dispose();
     this.renderer?.dispose();
   }

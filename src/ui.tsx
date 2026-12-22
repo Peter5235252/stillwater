@@ -41,6 +41,7 @@ export interface BoatUIProps {
   graphicsPreset: GraphicsPresetId;
   activeTier: QualityTier;
   currentFps: number;
+  renderScale: number;
   hardware: HardwareEstimate;
   effectiveSettings: GraphicsSettings;
   onSelectPreset: (preset: GraphicsPresetId) => void;
@@ -106,6 +107,7 @@ const AA_CHOICES: Array<{ id: AntiAliasingMode; label: string }> = [
   { id: 'off', label: 'Off' },
   { id: 'fxaa', label: 'FXAA' },
   { id: 'smaa', label: 'SMAA' },
+  { id: 'taa', label: 'TAA' },
 ];
 
 const LOD_CHOICES: Array<{ id: LodQuality; label: string }> = [
@@ -252,6 +254,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   graphicsPreset,
   activeTier,
   currentFps,
+  renderScale,
   hardware,
   effectiveSettings,
   onSelectPreset,
@@ -940,6 +943,9 @@ export const BoatUI: React.FC<BoatUIProps> = ({
                   : graphicsPreset === 'custom'
                   ? 'Custom'
                   : PRESET_LABELS[graphicsPreset]}
+                {effectiveSettings.aaMode === 'taa'
+                  ? ` · TAA ${Math.round(renderScale * 100)}%`
+                  : ''}
               </div>
             </div>
 
@@ -1091,6 +1097,13 @@ export const BoatUI: React.FC<BoatUIProps> = ({
                     value={effectiveSettings.aaMode}
                     onChange={(v) => onChangeSettings({ aaMode: v })}
                   />
+                  {effectiveSettings.aaMode === 'taa' && (
+                    <ToggleRow
+                      label="Dynamic resolution"
+                      enabled={effectiveSettings.dynamicResolutionEnabled}
+                      onChange={(v) => onChangeSettings({ dynamicResolutionEnabled: v })}
+                    />
+                  )}
 
                   <SectionLabel>Lighting & Water</SectionLabel>
                   <SegmentedRow

@@ -315,7 +315,7 @@ function createSpruceArchetype(seed: number): TreeArchetype {
       ]);
       woodParts.push(buildTaperedBranch(bCurve, 0.08 * (1 - t * 0.6), 0.015, 6, 7));
 
-      const cardsPerBough = t < 0.62 ? 4 : 3;
+      const cardsPerBough = t < 0.62 ? 5 : 3;
       for (let c = 0; c < cardsPerBough; c++) {
         const ct = 0.38 + (c / cardsPerBough) * 0.62;
         const cp = bCurve.getPointAt(Math.min(1, ct));
@@ -367,8 +367,8 @@ function createPineArchetype(seed: number): TreeArchetype {
     const bCurve = new THREE.CatmullRomCurve3([base.clone(), base.clone().lerp(tip, 0.5).add(new THREE.Vector3(0, -0.35, 0)), tip]);
     woodParts.push(buildTaperedBranch(bCurve, 0.14 * (1 - t * 0.4), 0.03, 8, 8));
 
-    for (let c = 0; c < 4; c++) {
-      const p = bCurve.getPointAt(0.55 + c * 0.15).add(new THREE.Vector3((rand() - 0.5) * 1.1, (rand() - 0.5) * 0.55, (rand() - 0.5) * 1.1));
+    for (let c = 0; c < 5; c++) {
+      const p = bCurve.getPointAt(0.5 + c * 0.12).add(new THREE.Vector3((rand() - 0.5) * 1.1, (rand() - 0.5) * 0.55, (rand() - 0.5) * 1.1));
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI * 0.32 + (rand() - 0.5) * 0.7, rand() * Math.PI * 2, (rand() - 0.5) * 0.4));
       const sz = 2.1 + rand() * 1.15;
       leafParts.push(buildFoliageCard(p, q, sz, sz * 1.05, crownCenter, 0.24, false));
@@ -405,8 +405,8 @@ function createBirchArchetype(seed: number): TreeArchetype {
     const bc = new THREE.CatmullRomCurve3([base, base.clone().lerp(tip, 0.5).add(new THREE.Vector3(0, 0.3, 0)), tip]);
     woodParts.push(buildTaperedBranch(bc, 0.06, 0.015, 7, 6));
 
-    for (let c = 0; c < 4; c++) {
-      const p = bc.getPointAt(0.45 + c * 0.18).add(new THREE.Vector3((rand() - 0.5) * 0.85, (rand() - 0.5) * 0.55, (rand() - 0.5) * 0.85));
+    for (let c = 0; c < 5; c++) {
+      const p = bc.getPointAt(0.4 + c * 0.15).add(new THREE.Vector3((rand() - 0.5) * 0.85, (rand() - 0.5) * 0.55, (rand() - 0.5) * 0.85));
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rand() - 0.5) * 0.95, rand() * Math.PI * 2, (rand() - 0.5) * 0.5));
       const s = 1.7 + rand() * 0.9;
       leafParts.push(buildFoliageCard(p, q, s, s * 1.12, crownCenter, 0.22, false));
@@ -1289,13 +1289,20 @@ export function createVegetationSystem(
     return m;
   };
 
-  // Reusable TSL alpha-tested foliage material with wind sway + subsurface backlit translucency
-  const makeFoliageMaterial = (cardTex: THREE.CanvasTexture, swayAmp: number, alphaThresh = 0.42) => {
+  // Reusable TSL alpha-tested foliage material with wind sway, micro-normal relief and backlit translucency
+  const makeFoliageMaterial = (
+    cardTex: THREE.CanvasTexture,
+    normalTex: THREE.CanvasTexture,
+    swayAmp: number,
+    alphaThresh = 0.42
+  ) => {
     const m = new THREE.MeshStandardNodeMaterial();
     m.map = cardTex;
+    m.normalMap = normalTex;
+    m.normalScale = new THREE.Vector2(0.62, 0.62);
     m.alphaTest = alphaThresh;
     m.side = THREE.DoubleSide;
-    m.roughness = 0.66;
+    m.roughness = 0.64;
     m.metalness = 0.0;
 
     m.positionNode = Fn(() => {
@@ -1306,6 +1313,10 @@ export function createVegetationSystem(
       const gust = sin(phase).mul(0.65).add(sin(phase.mul(2.1).add(1.3)).mul(0.35));
       p.x.addAssign(gust.mul(uWindStr).mul(swayAmp).mul(hWeight));
       p.z.addAssign(sin(phase.mul(0.85).add(2.0)).mul(uWindStr).mul(swayAmp * 0.55).mul(hWeight));
+      // Delicate high-frequency leaf flutter catches glints across the canopy
+      const flutter = sin(uTime.mul(4.6).add(instSeed.mul(1.7)).add(p.y.mul(1.35)).add(p.x.mul(1.1)));
+      p.y.addAssign(flutter.mul(uWindStr).mul(0.018).mul(hWeight));
+      p.x.addAssign(flutter.mul(uWindStr).mul(0.012).mul(hWeight));
       return p;
     })();
 
@@ -1355,9 +1366,11 @@ export function createVegetationSystem(
   const makeMossMaterial = () => {
     const m = new THREE.MeshStandardNodeMaterial();
     m.map = textures.cardSpanishMoss;
+    m.normalMap = textures.cardSpanishMossNormal;
+    m.normalScale = new THREE.Vector2(0.5, 0.5);
     m.alphaTest = 0.28;
     m.side = THREE.DoubleSide;
-    m.roughness = 0.92;
+    m.roughness = 0.9;
     m.metalness = 0.0;
     m.positionNode = Fn(() => {
       const p = positionLocal.toVar();
@@ -1617,18 +1630,18 @@ export function createVegetationSystem(
   }
 
   if (spruceMats.length > 0) {
-    addTreeBatch(createSpruceArchetype(loc.seed + 101), makeBarkMaterial(textures.barkConifer), makeFoliageMaterial(textures.cardSpruce, 0.24, 0.42), null, spruceMats, true);
+    addTreeBatch(createSpruceArchetype(loc.seed + 101), makeBarkMaterial(textures.barkConifer), makeFoliageMaterial(textures.cardSpruce, textures.cardSpruceNormal, 0.24, 0.42), null, spruceMats, true);
   }
   if (pineMats.length > 0) {
-    addTreeBatch(createPineArchetype(loc.seed + 202), makeBarkMaterial(textures.barkConifer), makeFoliageMaterial(textures.cardPine, 0.28, 0.4), null, pineMats, true);
+    addTreeBatch(createPineArchetype(loc.seed + 202), makeBarkMaterial(textures.barkConifer), makeFoliageMaterial(textures.cardPine, textures.cardPineNormal, 0.28, 0.4), null, pineMats, true);
   }
   if (birchMats.length > 0) {
-    addTreeBatch(createBirchArchetype(loc.seed + 303), makeBarkMaterial(textures.barkBirch), makeFoliageMaterial(textures.cardBirch, 0.36, 0.42), null, birchMats, false);
+    addTreeBatch(createBirchArchetype(loc.seed + 303), makeBarkMaterial(textures.barkBirch), makeFoliageMaterial(textures.cardBirch, textures.cardBirchNormal, 0.36, 0.42), null, birchMats, false);
   }
 
   const sharedMossMat = veg.mossCurtainDensity > 0 ? makeMossMaterial() : null;
   const cypressBarkMat = cypressBuckets.some((b) => b.length > 0) ? makeBarkMaterial(textures.barkCypress, true) : null;
-  const cypressLeafMat = cypressBuckets.some((b) => b.length > 0) ? makeFoliageMaterial(textures.cardCypress, 0.26, 0.36) : null;
+  const cypressLeafMat = cypressBuckets.some((b) => b.length > 0) ? makeFoliageMaterial(textures.cardCypress, textures.cardCypressNormal, 0.26, 0.36) : null;
   if (cypressBarkMat && cypressLeafMat) {
     for (let v = 0; v < 3; v++) {
       if (cypressBuckets[v].length > 0) {
@@ -1645,7 +1658,7 @@ export function createVegetationSystem(
   }
 
   const willowBarkMat = willowBuckets.some((b) => b.length > 0) ? makeBarkMaterial(textures.barkWillow, true) : null;
-  const willowLeafMat = willowBuckets.some((b) => b.length > 0) ? makeFoliageMaterial(textures.cardWillow, 0.42, 0.34) : null;
+  const willowLeafMat = willowBuckets.some((b) => b.length > 0) ? makeFoliageMaterial(textures.cardWillow, textures.cardWillowNormal, 0.42, 0.34) : null;
   if (willowBarkMat && willowLeafMat) {
     for (let v = 0; v < 2; v++) {
       if (willowBuckets[v].length > 0) {
@@ -2007,9 +2020,11 @@ export function createVegetationSystem(
 
     const grassMat = new THREE.MeshStandardNodeMaterial();
     grassMat.map = textures.cardGrass;
+    grassMat.normalMap = textures.cardGrassNormal;
+    grassMat.normalScale = new THREE.Vector2(0.5, 0.5);
     grassMat.alphaTest = 0.36;
     grassMat.side = THREE.DoubleSide;
-    grassMat.roughness = 0.78;
+    grassMat.roughness = 0.7;
     grassMat.metalness = 0.0;
 
     grassMat.positionNode = Fn(() => {

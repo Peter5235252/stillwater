@@ -61,6 +61,7 @@ const fbmClouds = Fn(([p]: [any]) => {
 export interface SkySystem {
   mesh: THREE.Mesh;
   sunLight: THREE.DirectionalLight;
+  fillLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
   sunDirection: THREE.Vector3;
   updateSun: (timeOffset: number) => void;
@@ -246,6 +247,14 @@ export function createSkySystem(loc: LocationConfig): SkySystem {
     sky.ambientIntensity
   );
 
+  // Soft cool sky-fill from the anti-solar hemisphere separates shadows from the warm key light
+  const fillLight = new THREE.DirectionalLight(
+    new THREE.Color(sky.ambientSkyColor).lerp(new THREE.Color('#7ea9df'), 0.48),
+    sky.sunIntensity * 0.14
+  );
+  fillLight.castShadow = false;
+  fillLight.position.set(-sunDirVec.x * 90, 58, -sunDirVec.z * 90);
+
   let envRT: THREE.RenderTarget | null = null;
   let activeShadowMapSize = SHADOW_MAP_SIZE;
   const shadowFocusTarget = new THREE.Vector3(loc.spawnX, 0, loc.spawnZ);
@@ -264,6 +273,11 @@ export function createSkySystem(loc: LocationConfig): SkySystem {
     sunLight.position.copy(shadowFocusTarget).addScaledVector(sunDirVec, 120);
     sunLight.target.position.copy(shadowFocusTarget);
     sunLight.target.updateMatrixWorld();
+
+    // Reposition sky fill opposite the sun while keeping it elevated
+    fillLight.position.set(-sunDirVec.x * 90, 52 + sunDirVec.y * 26, -sunDirVec.z * 90);
+    fillLight.target.position.set(0, 0, 0);
+    fillLight.target.updateMatrixWorld();
   };
 
   // Texel-snapped shadow camera tracking matched to activeShadowMapSize prevents shimmering on both 2K High and 4K Ultra!
@@ -314,6 +328,8 @@ export function createSkySystem(loc: LocationConfig): SkySystem {
 
     sunLight.intensity = sky.sunIntensity * (1 - r * 0.68 - f * 0.32);
     hemiLight.intensity = sky.ambientIntensity * (1 + r * 0.24 + f * 0.18);
+    // Overcast skies scatter more ambient fill into shadows, softening contrast naturally
+    fillLight.intensity = sky.sunIntensity * (0.14 + r * 0.17 + f * 0.1);
 
     const fogMult = 1 + f * 1.45 + r * 0.62;
     if (scene.fog instanceof THREE.FogExp2) {
@@ -378,6 +394,7 @@ export function createSkySystem(loc: LocationConfig): SkySystem {
   return {
     mesh,
     sunLight,
+    fillLight,
     hemiLight,
     sunDirection: sunDirVec,
     updateSun,

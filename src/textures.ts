@@ -466,10 +466,74 @@ function finalizeCard(canvas: HTMLCanvasElement, anisotropy: number): THREE.Canv
 }
 
 /**
+ * Derives a tangent-space normal map from an alpha-tested botanical card.
+ * Uses alpha-weighted luminance as a height field so needles, leaves and
+ * blades catch directional light with fine micro-relief instead of reading
+ * as flat decals.
+ */
+export function generateCardNormalTexture(
+  cardCanvas: HTMLCanvasElement,
+  anisotropy: number,
+  strength = 2.1
+): THREE.CanvasTexture {
+  const size = Math.min(512, cardCanvas.width);
+  const work = document.createElement('canvas');
+  work.width = size;
+  work.height = size;
+  const ctx = work.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(cardCanvas, 0, 0, size, size);
+  const src = ctx.getImageData(0, 0, size, size).data;
+
+  const height = new Float32Array(size * size);
+  for (let i = 0; i < size * size; i++) {
+    const o = i * 4;
+    const a = src[o + 3] / 255;
+    const lum = (src[o] * 0.2126 + src[o + 1] * 0.7152 + src[o + 2] * 0.0722) / 255;
+    // Fade height out where the card is transparent so edges stay smooth
+    height[i] = a * (0.55 + lum * 0.45);
+  }
+
+  const out = new Uint8Array(size * size * 4);
+  const h = (x: number, y: number) => height[Math.max(0, Math.min(size - 1, y)) * size + Math.max(0, Math.min(size - 1, x))];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (h(x + 1, y) - h(x - 1, y)) * strength;
+      const dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+      let nx = -dx;
+      let ny = -dy;
+      let nz = 1.0;
+      const inv = 1 / Math.hypot(nx, ny, nz);
+      nx *= inv;
+      ny *= inv;
+      nz *= inv;
+      const o = (y * size + x) * 4;
+      out[o] = Math.round((nx * 0.5 + 0.5) * 255);
+      out[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      out[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      out[o + 3] = 255;
+    }
+  }
+
+  // Flip Y when drawing the DataTexture-style buffer into a canvas-backed texture
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = size;
+  outCanvas.height = size;
+  const outCtx = outCanvas.getContext('2d', { willReadFrequently: true })!;
+  const img = outCtx.createImageData(size, size);
+  img.data.set(out);
+  outCtx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(outCanvas);
+  configureTexture(tex, false, anisotropy, THREE.ClampToEdgeWrapping);
+  return tex;
+}
+
+/**
  * Conifer spray (spruce / pine) — layered woody twig with hundreds of crisp radiating needles
  */
 export function generateConiferCard(kind: 'spruce' | 'pine', anisotropy: number): THREE.CanvasTexture {
-  const S = 512;
+  const S = 1024;
+  const k = S / 512;
   const [c, ctx] = makeCanvas(S);
   const rand = mulberry32(kind === 'spruce' ? 3011 : 4027);
 
@@ -479,7 +543,7 @@ export function generateConiferCard(kind: 'spruce' | 'pine', anisotropy: number)
     const y1 = y0 + Math.sin(angle) * len;
 
     ctx.strokeStyle = depth === 0 ? '#4d3a28' : '#58442f';
-    ctx.lineWidth = width;
+    ctx.lineWidth = width * k;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -487,7 +551,7 @@ export function generateConiferCard(kind: 'spruce' | 'pine', anisotropy: number)
     ctx.stroke();
 
     // Paint dense crisp needles along the twig
-    const needleSteps = Math.floor(len * (kind === 'spruce' ? 0.48 : 0.36));
+    const needleSteps = Math.floor(len * (kind === 'spruce' ? 0.28 : 0.22));
     for (let i = 0; i < needleSteps; i++) {
       const t = i / Math.max(1, needleSteps - 1);
       const bx = x0 + (x1 - x0) * t;
@@ -496,7 +560,7 @@ export function generateConiferCard(kind: 'spruce' | 'pine', anisotropy: number)
       for (let side = -1; side <= 1; side += 2) {
         for (let k = 0; k < count; k++) {
           const nAng = angle + side * (0.42 + rand() * 0.65) + (rand() - 0.5) * 0.16;
-          const nLen = (kind === 'spruce' ? 18 + rand() * 22 : 30 + rand() * 34) * (1.0 - t * 0.25);
+          const nLen = (kind === 'spruce' ? 18 + rand() * 22 : 30 + rand() * 34) * k * (1.0 - t * 0.25);
           const tipX = bx + Math.cos(nAng) * nLen;
           const tipY = by + Math.sin(nAng) * nLen;
 
@@ -506,7 +570,7 @@ export function generateConiferCard(kind: 'spruce' | 'pine', anisotropy: number)
           const b = clampByte((kind === 'spruce' ? 42 : 44) * shade + rand() * 8);
 
           ctx.strokeStyle = `rgb(${r},${g},${b})`;
-          ctx.lineWidth = kind === 'spruce' ? 3.2 + rand() * 1.4 : 2.6 + rand() * 1.2;
+          ctx.lineWidth = (kind === 'spruce' ? 3.2 + rand() * 1.4 : 2.6 + rand() * 1.2) * k;
           ctx.beginPath();
           ctx.moveTo(bx, by);
           ctx.lineTo(tipX, tipY);
@@ -516,7 +580,7 @@ export function generateConiferCard(kind: 'spruce' | 'pine', anisotropy: number)
     }
 
     if (depth < 2) {
-      const forks = depth === 0 ? (kind === 'spruce' ? 6 : 5) : 3;
+      const forks = depth === 0 ? (kind === 'spruce' ? 7 : 6) : 3;
       for (let f = 0; f < forks; f++) {
         const ft = 0.16 + (f / forks) * 0.72 + (rand() - 0.5) * 0.06;
         const side = f % 2 === 0 ? -1 : 1;
@@ -597,26 +661,27 @@ export function generateCypressCard(anisotropy: number): THREE.CanvasTexture {
  * Birch serrated ovate leaf twig cluster
  */
 export function generateBirchCard(anisotropy: number): THREE.CanvasTexture {
-  const S = 512;
+  const S = 1024;
+  const k = S / 512;
   const [c, ctx] = makeCanvas(S);
   const rand = mulberry32(7211);
 
   ctx.strokeStyle = '#534334';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 4 * k;
   ctx.beginPath();
   ctx.moveTo(S * 0.5, S * 0.95);
   ctx.quadraticCurveTo(S * 0.48, S * 0.55, S * 0.52, S * 0.14);
   ctx.stroke();
 
-  const leafCount = 68;
+  const leafCount = 112;
   for (let i = 0; i < leafCount; i++) {
     const a = rand() * Math.PI * 2;
-    const rad = Math.pow(rand(), 0.62) * S * 0.36;
+    const rad = Math.pow(rand(), 0.62) * S * 0.37;
     const lx = S * 0.5 + Math.cos(a) * rad;
     const ly = S * 0.48 + Math.sin(a) * rad * 1.06;
     const lAng = a + (rand() - 0.5) * 0.9;
-    const lw = 16 + rand() * 16;
-    const lh = 26 + rand() * 26;
+    const lw = (16 + rand() * 16) * k;
+    const lh = (26 + rand() * 26) * k;
 
     const shade = 0.72 + (1 - ly / S) * 0.32 + rand() * 0.24;
     const autumnTouch = rand() > 0.84 ? 1 : 0;
@@ -635,7 +700,7 @@ export function generateBirchCard(anisotropy: number): THREE.CanvasTexture {
     ctx.fill();
     // Midrib vein
     ctx.strokeStyle = `rgba(180,200,110,0.28)`;
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.1 * k;
     ctx.beginPath();
     ctx.moveTo(0, -lh * 0.42);
     ctx.lineTo(0, lh * 0.46);
@@ -1083,6 +1148,14 @@ export interface TextureLibrary {
   cardGrass: THREE.CanvasTexture;
   cardLilyPad: THREE.CanvasTexture;
   cardDuckweed: THREE.CanvasTexture;
+  cardSpruceNormal: THREE.CanvasTexture;
+  cardPineNormal: THREE.CanvasTexture;
+  cardCypressNormal: THREE.CanvasTexture;
+  cardBirchNormal: THREE.CanvasTexture;
+  cardWillowNormal: THREE.CanvasTexture;
+  cardSpanishMossNormal: THREE.CanvasTexture;
+  cardCattailNormal: THREE.CanvasTexture;
+  cardGrassNormal: THREE.CanvasTexture;
   softPuff: THREE.CanvasTexture;
   lensDirt: THREE.CanvasTexture;
   dispose: () => void;
@@ -1112,6 +1185,15 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
   const cardGrass = generateGrassCard(maxAnisotropy);
   const cardLilyPad = generateLilyPadCard(maxAnisotropy);
   const cardDuckweed = generateDuckweedCard(maxAnisotropy);
+  // Tangent-space micro-relief derived from each botanical card's silhouette/luminance
+  const cardSpruceNormal = generateCardNormalTexture(cardSpruce.image as HTMLCanvasElement, maxAnisotropy, 2.3);
+  const cardPineNormal = generateCardNormalTexture(cardPine.image as HTMLCanvasElement, maxAnisotropy, 2.1);
+  const cardCypressNormal = generateCardNormalTexture(cardCypress.image as HTMLCanvasElement, maxAnisotropy, 1.9);
+  const cardBirchNormal = generateCardNormalTexture(cardBirch.image as HTMLCanvasElement, maxAnisotropy, 2.0);
+  const cardWillowNormal = generateCardNormalTexture(cardWillow.image as HTMLCanvasElement, maxAnisotropy, 1.8);
+  const cardSpanishMossNormal = generateCardNormalTexture(cardSpanishMoss.image as HTMLCanvasElement, maxAnisotropy, 1.7);
+  const cardCattailNormal = generateCardNormalTexture(cardCattail.image as HTMLCanvasElement, maxAnisotropy, 1.8);
+  const cardGrassNormal = generateCardNormalTexture(cardGrass.image as HTMLCanvasElement, maxAnisotropy, 1.9);
   const softPuff = generateSoftPuffTexture(maxAnisotropy);
   const lensDirt = generateLensDirtTexture();
 
@@ -1136,6 +1218,14 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
     cardGrass,
     cardLilyPad,
     cardDuckweed,
+    cardSpruceNormal,
+    cardPineNormal,
+    cardCypressNormal,
+    cardBirchNormal,
+    cardWillowNormal,
+    cardSpanishMossNormal,
+    cardCattailNormal,
+    cardGrassNormal,
     softPuff,
     lensDirt,
     dispose: () => {
@@ -1159,6 +1249,14 @@ export function buildTextureLibrary(maxAnisotropy: number): TextureLibrary {
       cardGrass.dispose();
       cardLilyPad.dispose();
       cardDuckweed.dispose();
+      cardSpruceNormal.dispose();
+      cardPineNormal.dispose();
+      cardCypressNormal.dispose();
+      cardBirchNormal.dispose();
+      cardWillowNormal.dispose();
+      cardSpanishMossNormal.dispose();
+      cardCattailNormal.dispose();
+      cardGrassNormal.dispose();
       softPuff.dispose();
       lensDirt.dispose();
     },

@@ -497,22 +497,27 @@ export function createWaterSystem(
     // Fine 3rd & 4th rotated capillary wavelet octaves for razor-sharp photographic sun sparkle needles
     const p3 = wpXZ.mul(scale.mul(3.45)).add(vec2(t.mul(spd.mul(1.18)), t.mul(spd.mul(-1.05))));
     const p4 = wpXZ.mul(scale.mul(6.85)).add(vec2(t.mul(spd.mul(-1.62)), t.mul(spd.mul(1.44))));
+    const p5 = wpXZ.mul(scale.mul(11.8)).add(vec2(t.mul(spd.mul(2.08)), t.mul(spd.mul(-1.92))));
 
     const e = float(0.068);
     const fineFade = float(1.0).sub(smoothstep(float(18.0), float(88.0), viewDist));
     const ultraFineFade = float(1.0).sub(smoothstep(float(10.0), float(46.0), viewDist)).mul(atmo.realismFactor);
+    const microFade = float(1.0).sub(smoothstep(float(5.0), float(26.0), viewDist)).mul(atmo.realismFactor);
     const h0 = capillaryFbm(p1).mul(0.46)
       .add(capillaryFbm(p2).mul(0.3))
       .add(vnoise(p3).mul(0.16).mul(fineFade))
-      .add(vnoise(p4).mul(0.095).mul(ultraFineFade));
+      .add(vnoise(p4).mul(0.095).mul(ultraFineFade))
+      .add(vnoise(p5).mul(0.055).mul(microFade));
     const hx = capillaryFbm(p1.add(vec2(e, 0.0))).mul(0.46)
       .add(capillaryFbm(p2.add(vec2(e, 0.0))).mul(0.3))
       .add(vnoise(p3.add(vec2(e, 0.0))).mul(0.16).mul(fineFade))
-      .add(vnoise(p4.add(vec2(e, 0.0))).mul(0.095).mul(ultraFineFade));
+      .add(vnoise(p4.add(vec2(e, 0.0))).mul(0.095).mul(ultraFineFade))
+      .add(vnoise(p5.add(vec2(e, 0.0))).mul(0.055).mul(microFade));
     const hz = capillaryFbm(p1.add(vec2(0.0, e))).mul(0.46)
       .add(capillaryFbm(p2.add(vec2(0.0, e))).mul(0.3))
       .add(vnoise(p3.add(vec2(0.0, e))).mul(0.16).mul(fineFade))
-      .add(vnoise(p4.add(vec2(0.0, e))).mul(0.095).mul(ultraFineFade));
+      .add(vnoise(p4.add(vec2(0.0, e))).mul(0.095).mul(ultraFineFade))
+      .add(vnoise(p5.add(vec2(0.0, e))).mul(0.055).mul(microFade));
 
     // Wind slicks keep smooth mirror pockets next to breezy bands; gentle rain adds soft uniform micro-chop
     const gustMod = mix(mix(float(0.32), float(1.24), windGust), float(1.18), uWeatherRain.mul(0.8));
@@ -600,6 +605,10 @@ export function createWaterSystem(
     const crestScatter = sunAlignBack.mul(waveHeightEst).mul(mix(float(0.35), float(0.92), clamp(float(1.0).sub(uSunDir.y.mul(1.8)), float(0.0), float(1.0))));
     waterBody.addAssign(uScatter.rgb.mul(uSunTint.rgb).mul(crestScatter.mul(0.72).mul(sunDirectVis)));
 
+    // Subtle volumetric in-scatter makes sunlit deep water feel like a translucent body, not flat paint
+    const depthScatter = clamp(float(1.0).sub(exp(opticalDepth.mul(-0.42))), float(0.0), float(1.0));
+    waterBody.addAssign(uScatter.rgb.mul(depthScatter).mul(0.11).mul(mix(float(0.55), float(1.0), sunDirectVis)));
+
     // Delicate sunlit shallow-bed caustic webs refracted slightly by wave normal (High/Ultra filament lensing!)
     const shallowMask = smoothstep(float(0.04), float(0.28), depth).mul(float(1.0).sub(smoothstep(float(0.55), float(2.05), depth)));
     const caustUV = wp.xz.add(N.xz.mul(0.26).mul(atmo.realismFactor));
@@ -617,14 +626,22 @@ export function createWaterSystem(
     // Subtle calm-slick vs breezy-chop albedo darkening + cloud-shadow modulation like real outdoor photography
     waterBody.mulAssign(mix(float(0.88), float(1.05), windGust).mul(mix(float(0.74), float(1.0), cloudTrans)));
 
-    // Sharp physical planar reflection blend with smooth analytic sky fallback when reflections are disabled
-    const reflCenter = reflection.rgb;
-    const reflEdgeCrisp = mix(float(1.0), float(1.08), clamp(float(1.0).sub(NdotV), float(0.0), float(1.0)));
+    // Physically grounded planar reflection with distance/grazing/roughness-driven mip blur
+    const reflBlur = clamp(
+      viewDist.mul(0.00105)
+        .add(float(1.0).sub(NdotV).mul(0.16))
+        .add(windGust.mul(0.055))
+        .mul(mix(float(0.18), float(1.0), clamp(uRoughness.mul(7.0), float(0.0), float(1.0)))),
+      float(0.0),
+      float(0.62)
+    );
+    const reflCenter = (reflection as unknown as { blur: (v: unknown) => { rgb: unknown } }).blur(reflBlur).rgb;
+    const reflEdgeCrisp = mix(float(1.0), float(1.12), clamp(float(1.0).sub(NdotV), float(0.0), float(1.0)));
     const analyticSkyRefl = mix(uHorizonRefl.rgb, uZenithRefl.rgb, clamp(NdotV.mul(1.15), float(0.0), float(1.0)));
-    const reflColor = mix(analyticSkyRefl, reflCenter.mul(reflEdgeCrisp), uReflEnabled);
+    const reflColor = mix(analyticSkyRefl, (reflCenter as any).mul(reflEdgeCrisp), uReflEnabled);
 
-    const f0 = float(0.024);
-    const fresnel = f0.add(float(1.0).sub(f0).mul(pow(max(float(1.0).sub(NdotV), float(0.0001)), float(4.2))));
+    const f0 = float(0.02);
+    const fresnel = f0.add(float(1.0).sub(f0).mul(pow(max(float(1.0).sub(NdotV), float(0.0001)), float(5.0))));
     // Wind slicks reflect like polished glass while rippled gusts & rain diffuse naturally
     const effectiveRefl = clamp(fresnel.mul(uReflStrength).mul(mix(float(1.24), float(0.92), windGust)).add(0.045), float(0.025), float(0.985));
 
@@ -645,15 +662,16 @@ export function createWaterSystem(
     // Photographic triple-lobe sun specular path (softens naturally under overcast rain, fog & cloud shadows)
     const H = normalize(uSunDir.add(V));
     const NdotH = max(dot(N, H), float(0.0001));
-    const specSparkle = pow(NdotH, mix(float(1280.0), float(340.0), uRoughness.mul(5.0))).mul(9.2);
-    const specCore = pow(NdotH, mix(float(320.0), float(120.0), uRoughness.mul(4.0))).mul(2.15);
-    const specSheen = pow(NdotH, float(24.0)).mul(0.28);
+    const specSparkle = pow(NdotH, mix(float(1280.0), float(340.0), uRoughness.mul(5.0))).mul(8.6);
+    const specCore = pow(NdotH, mix(float(320.0), float(120.0), uRoughness.mul(4.0))).mul(1.95);
+    const specSheen = pow(NdotH, float(28.0)).mul(0.22);
+    const specBroadPath = pow(NdotH, float(90.0)).mul(0.3).mul(mix(float(0.62), float(1.25), windGust));
     // Time-varying micro-glitter: individual facet glints twinkle as capillary wavelets tilt in and out of the sun path
     const twinkleA = vnoise(vec2(wp.x.mul(7.5).add(uTime.mul(2.4)), wp.z.mul(7.5).sub(uTime.mul(1.7))));
     const twinkleB = vnoise(vec2(wp.x.mul(19.0).sub(uTime.mul(3.1)), wp.z.mul(19.0).add(uTime.mul(2.3))));
     const twinkle = clamp(twinkleA.mul(0.62).add(twinkleB.mul(0.38)).mul(1.9).sub(0.35), float(0.0), float(1.7));
     const microGlitter = pow(NdotH, float(2600.0))
-      .mul(24.0)
+      .mul(18.0)
       .mul(twinkle)
       .mul(atmo.realismFactor)
       .mul(mix(float(0.3), float(1.2), windGust));
@@ -662,7 +680,7 @@ export function createWaterSystem(
     const sheenColor = uSunTint.rgb.mul(vec3(1.06, 0.97, 0.88));
     col.addAssign(
       coreColor.mul(specSparkle.mul(mix(float(0.66), float(1.44), windGust)).add(specCore).add(microGlitter))
-        .add(sheenColor.mul(specSheen))
+        .add(sheenColor.mul(specSheen.add(specBroadPath)))
         .mul(sunVis)
         .mul(effectiveRefl.add(0.22))
     );
@@ -671,15 +689,20 @@ export function createWaterSystem(
     const wake = sampleWake(wp.xz);
     const foamNoise = capillaryFbm(wp.xz.mul(1.95).add(vec2(uTime.mul(0.13), uTime.mul(-0.08))));
     const foamFine = vnoise(wp.xz.mul(5.4).sub(vec2(uTime.mul(0.1), uTime.mul(0.09))));
-    const wakeFoam = smoothstep(float(0.14), float(0.72), wake.y.mul(0.82).add(foamNoise.mul(0.3))).mul(wake.y.mul(1.38));
+    const wakeFoam = smoothstep(
+      float(0.16),
+      float(0.74),
+      wake.y.mul(0.74).add(foamNoise.mul(0.34)).add(foamFine.mul(0.13))
+    ).mul(wake.y.mul(1.42));
 
     const shoreBand = float(1.0).sub(smoothstep(float(0.0), uShoreFoamWidth.mul(1.12), depth));
     const shoreWave = sin(depth.mul(13.0).sub(uTime.mul(1.65))).mul(0.5).add(0.5);
-    const laceMask = smoothstep(float(0.42), float(0.84), foamNoise.mul(0.68).add(foamFine.mul(0.32)).add(shoreWave.mul(0.22)));
+    const shoreWave2 = sin(depth.mul(27.0).add(uTime.mul(2.15))).mul(0.5).add(0.5);
+    const laceMask = smoothstep(float(0.42), float(0.84), foamNoise.mul(0.64).add(foamFine.mul(0.34)).add(shoreWave.mul(0.18)).add(shoreWave2.mul(0.08)));
     const shoreFoam = shoreBand
       .mul(laceMask)
       .mul(smoothstep(float(0.0), float(0.045), depth))
-      .mul(0.42);
+      .mul(0.44);
 
     const totalFoam = clamp(wakeFoam.add(shoreFoam), float(0.0), float(0.9));
     const foamLit = uFoamCol.rgb.mul(float(0.78).add(max(dot(N, uSunDir), float(0.0)).mul(0.34).mul(sunDirectVis)));

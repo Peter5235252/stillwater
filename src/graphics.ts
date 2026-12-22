@@ -15,7 +15,7 @@ export type QualityTier = 'low' | 'medium' | 'high' | 'ultra';
 
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high' | 'ultra';
 
-export type AntiAliasingMode = 'off' | 'fxaa' | 'smaa';
+export type AntiAliasingMode = 'off' | 'fxaa' | 'smaa' | 'taa';
 
 export type LodQuality = 'off' | 'low' | 'medium' | 'high' | 'ultra';
 
@@ -27,6 +27,8 @@ export interface GraphicsSettings {
   shadowQuality: ShadowQuality;
   shadowCastFoliage: boolean;
   aaMode: AntiAliasingMode;
+  /** Enable TAAU dynamic internal resolution when aaMode === 'taa' */
+  dynamicResolutionEnabled: boolean;
   sharpenEnabled: boolean;
   sharpenStrength: number; // 0.0 .. 1.0 (user-facing 0%..100%)
   aoEnabled: boolean;
@@ -94,6 +96,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     shadowQuality: 'low',
     shadowCastFoliage: true,
     aaMode: 'fxaa',
+    dynamicResolutionEnabled: false,
     sharpenEnabled: true,
     sharpenStrength: 0.34,
     aoEnabled: true,
@@ -126,6 +129,7 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     shadowQuality: 'medium',
     shadowCastFoliage: true,
     aaMode: 'fxaa',
+    dynamicResolutionEnabled: false,
     sharpenEnabled: true,
     sharpenStrength: 0.46,
     aoEnabled: true,
@@ -157,7 +161,8 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     reflectionScale: 0.92,
     shadowQuality: 'high',
     shadowCastFoliage: true,
-    aaMode: 'smaa',
+    aaMode: 'taa',
+    dynamicResolutionEnabled: true,
     sharpenEnabled: true,
     sharpenStrength: 0.58,
     aoEnabled: true,
@@ -189,7 +194,8 @@ export const GRAPHICS_PRESETS: Record<QualityTier, GraphicsSettings> = {
     reflectionScale: 1.0,
     shadowQuality: 'ultra',
     shadowCastFoliage: true,
-    aaMode: 'smaa',
+    aaMode: 'taa',
+    dynamicResolutionEnabled: true,
     sharpenEnabled: true,
     sharpenStrength: 0.66,
     aoEnabled: true,
@@ -500,12 +506,20 @@ export function loadGraphicsState(): PersistedGraphicsState {
     const validLod: LodQuality[] = ['off', 'low', 'medium', 'high', 'ultra'];
     const rawLod = parsed.customSettings?.lodQuality;
     const lodQuality: LodQuality = rawLod && validLod.includes(rawLod) ? rawLod : 'high';
+    const validAA: AntiAliasingMode[] = ['off', 'fxaa', 'smaa', 'taa'];
+    const rawAA = parsed.customSettings?.aaMode;
+    const aaMode: AntiAliasingMode = rawAA && validAA.includes(rawAA) ? rawAA : clonePreset('high').aaMode;
     const rawRes = Number(parsed.customSettings?.resolutionScale);
     const clampedRes = Number.isFinite(rawRes) ? Math.max(0.5, Math.min(1.0, rawRes)) : 1.0;
     const customSettings: GraphicsSettings = {
       ...clonePreset('high'),
       ...(parsed.customSettings || {}),
       resolutionScale: clampedRes,
+      aaMode,
+      dynamicResolutionEnabled:
+        parsed.customSettings?.dynamicResolutionEnabled !== undefined
+          ? Boolean(parsed.customSettings.dynamicResolutionEnabled)
+          : true,
       lodQuality,
       frustumCulling:
         parsed.customSettings?.frustumCulling !== undefined

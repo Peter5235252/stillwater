@@ -4,8 +4,9 @@ A photorealistic open-world exploration game across selectable alpine lakes, sno
 
 ## Highlights
 
-- **WebGPU-only renderer (no WebGL backend)**, ACES filmic tone mapping, and a custom TSL post-processing pipeline: bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, depth-aware camera motion blur, cinematic near/far depth of field (with tack-sharp first-person near field), procedural lens dirt, rain beads, lens flare with anamorphic streak, split-toning, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, and film grain. High/Ultra enable the full camera FX stack; each effect has a toggle and strength slider in the Advanced settings panel. Ultra uses a 4K shadow map and 16× anisotropic terrain textures.
-- **Physically based water**: Gerstner swell, planar reflections with wind-slick distortion, Beer-Lambert depth absorption, subsurface crest scattering, caustics, shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
+- **WebGPU-only renderer (no WebGL backend)**, ACES filmic tone mapping, and a custom TSL post-processing pipeline: **TAAU temporal anti-aliasing with adaptive dynamic resolution**, bloom + halation, volumetric sun rays, 20-tap contact/horizon AO, depth-aware camera motion blur, cinematic near/far depth of field (with tack-sharp first-person near field), procedural lens dirt, rain beads, lens flare with anamorphic streak, **filmic cool-shadow / warm-highlight split-toning**, vignette, chromatic aberration, SMAA/FXAA, RCAS sharpening, and film grain. High/Ultra default to TAA with dynamic resolution (0.54–1.0× internal scale) and the full camera FX stack; each effect has a toggle and strength slider in the Advanced settings panel. Ultra uses a 4K shadow map and 16× anisotropic terrain textures.
+- **Upgraded lighting & environmental realism**: a cool anti-solar sky-fill light separates shadow detail from the warm sun key, overcast/rain weather raises ambient fill naturally, 40 procedural botanical cards (spruce, pine, birch, cypress, willow, Spanish moss, grass) use **1024px foliage atlases with derived tangent-space normal maps**, micro wind flutter and backlit translucency for richer close-up canopies and grass, while water reflections use distance/grazing/roughness-driven **mip-blurred planar reflections**, micro-ripple normal octaves, stronger sun-glitter paths, depth in-scatter and multi-band foam lace.
+- **Physically based water**: Gerstner swell, mip-blurred planar reflections with wind-slick distortion, Beer-Lambert depth absorption with volumetric in-scatter, subsurface crest scattering, caustics, multi-band shoreline foam lace, rain ripples, Kelvin boat wake, Snell's window, and underwater post-processing.
 - **Procedural nature & grounded ground detail**: heightfield terrain with dual-octave triplanar soil/rock relief, warm leaf-litter duff shading, textured moss cushions, fallen logs and boulders, forest-floor scatter (curled fallen leaves, pine-needle clusters, forked twigs and river pebbles aligned to the terrain normal), forests, cypress knees, Spanish moss, reeds, lily pads, wildlife, weather moods, and a fully procedural soundscape.
 - **Ten locations**: Alpine Mirror Lake, Misty Pine Cove, Dolomite Dawn Fjord, Cypress Bayou, Reed Marsh Slough, Dusk Lotus Lagoon, Frostpeak Snow Basin, **Eaglehorn Peak** (climbable granite spire), **Sunken Caldera** (volcanic crater lake), and **Redstone Gorge** (red sandstone canyon).
 - **Two game modes selected at the start**:
@@ -42,7 +43,7 @@ Then open <http://localhost:3000> in Helium. If WebGPU is unavailable, Stillwate
 
 ```sh
 bun run lint         # TypeScript check (tsc --noEmit)
-bun run test         # Bun unit tests (gamepad, live weather, trail notes)
+bun run test         # Bun unit tests (gamepad, live weather, trail notes, graphics presets)
 bun run build        # production build in dist/
 bun run preview      # serve the production build on port 4173
 ```
@@ -69,7 +70,7 @@ bun run preview      # serve the production build on port 4173
 
 **Gamepad (standard mapping):** left stick / D-pad move or steer, right stick look, `RT`/`LT` throttle, `A` jump or brake, `B` dive, `X` go ashore / board boat, `Y` field camera zoom, `RB` photograph, `LB` sprint / fast climb, `Back` cycle camera, `Start` pause/resume. On the start overlay, gamepad `A` chooses Exploration and `B` chooses Objective.
 
-Additional controls (real-time weather toggle, manual weather moods, sun angle, quality, lens flare toggle, etc.) live in the settings panel at the bottom-right.
+Additional controls (real-time weather toggle, manual weather moods, sun angle, quality, anti-aliasing / TAA dynamic resolution, lens flare toggle, etc.) live in the settings panel at the bottom-right. The quality line shows the live internal TAA render scale (for example `High · TAA 100%`).
 
 ## Project layout
 
