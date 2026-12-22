@@ -452,7 +452,9 @@ function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D]
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
-  const ctx = c.getContext('2d')!;
+  // Force a software 2D backing store so canvas pixels stay readable for WebGPU texture upload
+  // (GPU-accelerated 2D canvases can read back blank under Vulkan/ANGLE on some drivers).
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   ctx.clearRect(0, 0, size, size);
   return [c, ctx];
 }

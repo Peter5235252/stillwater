@@ -137,14 +137,14 @@ class WakeSimulator {
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.size;
     this.canvas.height = this.size;
-    this.ctx = this.canvas.getContext('2d')!;
+    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
     this.ctx.fillStyle = 'rgb(128,0,0)'; // R=waveHeight(neutral 0.5), G=foam(0), B=ripple(0)
     this.ctx.fillRect(0, 0, this.size, this.size);
 
     this.scratch = document.createElement('canvas');
     this.scratch.width = this.size;
     this.scratch.height = this.size;
-    this.scratchCtx = this.scratch.getContext('2d')!;
+    this.scratchCtx = this.scratch.getContext('2d', { willReadFrequently: true })!;
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.NoColorSpace;
