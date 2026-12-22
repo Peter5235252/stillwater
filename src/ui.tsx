@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints, Images, Download, Trash2, X, ArrowLeft } from 'lucide-react';
+import { Volume2, VolumeX, SlidersHorizontal, Camera, ChevronDown, Compass, Waves, Anchor, Footprints, Images, Download, Trash2, X, ArrowLeft, BookOpen } from 'lucide-react';
 import { LOCATIONS, LocationId } from './locations';
 import { CameraMode } from './boat';
 import { GameMode, PhotoHudState, PlayerHudState } from './main.ts';
@@ -18,6 +18,7 @@ import { CullingStats } from './culling';
 import { WeatherMode } from './weather';
 import { ExplorationHudState } from './exploration';
 import { AlbumPhoto } from './album';
+import { CollectedTrailNote, TrailNotesHudState } from './notes';
 
 export interface BoatUIProps {
   activeLocation: LocationId;
@@ -66,6 +67,12 @@ export interface BoatUIProps {
   onAlbumOpenChange: (open: boolean) => void;
   onRemoveAlbumPhoto: (id: string) => void;
   onClearAlbum: () => void;
+  notesState: TrailNotesHudState;
+  journalOpen: boolean;
+  onJournalOpenChange: (open: boolean) => void;
+  readingNote: CollectedTrailNote | null;
+  onReadNote: (note: CollectedTrailNote) => void;
+  onCloseNote: () => void;
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -265,6 +272,12 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   onAlbumOpenChange,
   onRemoveAlbumPhoto,
   onClearAlbum,
+  notesState,
+  journalOpen,
+  onJournalOpenChange,
+  readingNote,
+  onReadNote,
+  onCloseNote,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -279,7 +292,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
     return () => window.clearTimeout(timer);
   }, []);
 
-  const modalOpen = settingsOpen || albumOpen;
+  const modalOpen = settingsOpen || albumOpen || journalOpen || readingNote !== null;
 
   useEffect(() => {
     onUiModalChange(modalOpen);
@@ -296,7 +309,13 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== 'Escape') return;
-      if (albumOpen) {
+      if (readingNote) {
+        e.preventDefault();
+        onCloseNote();
+      } else if (journalOpen) {
+        e.preventDefault();
+        onJournalOpenChange(false);
+      } else if (albumOpen) {
         e.preventDefault();
         if (selectedPhotoId) setSelectedPhotoId(null);
         else onAlbumOpenChange(false);
@@ -307,7 +326,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [albumOpen, settingsOpen, selectedPhotoId, onAlbumOpenChange]);
+  }, [albumOpen, settingsOpen, selectedPhotoId, onAlbumOpenChange, journalOpen, onJournalOpenChange, readingNote, onCloseNote]);
 
   const selectedPhoto = albumPhotos.find((p) => p.id === selectedPhotoId) ?? null;
 
@@ -403,6 +422,12 @@ export const BoatUI: React.FC<BoatUIProps> = ({
               {objectives.trackedProgressText}
             </div>
           )}
+          {notesState.total > 0 && (
+            <div className="mt-1 flex items-center justify-between font-data text-[10px] uppercase tracking-[0.14em] text-[#e8e5de]/45">
+              <span>Trail notes</span>
+              <span>{notesState.collected}/{notesState.total}</span>
+            </div>
+          )}
           <div className="mt-2 max-h-[46vh] space-y-0.5 overflow-y-auto pr-1">
             {objectives.objectives.map((o) => {
               const active = o.id === objectives.trackedId;
@@ -471,6 +496,11 @@ export const BoatUI: React.FC<BoatUIProps> = ({
                 <span className="font-data text-[11px] text-[#e8e5de]/55">
                   {Math.round(exploration.nearestDist)} m
                 </span>
+              </div>
+            )}
+            {notesState.total > 0 && (
+              <div className="mt-1 font-data text-[10px] uppercase tracking-[0.14em] text-[#e8e5de]/45">
+                Trail notes · {notesState.collected}/{notesState.total}
               </div>
             )}
           </div>
@@ -575,11 +605,11 @@ export const BoatUI: React.FC<BoatUIProps> = ({
         >
           {`${pointerLocked ? 'L free cursor' : 'Click / L mouse look'}${gamepad.connected ? ' · Gamepad' : ''} · ${
             playerState.mode === 'boat'
-              ? `WASD · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · 1–${LOCATIONS.length} places · H`
+              ? `WASD · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · N notes · V album · H`
               : playerState.mode === 'climbing'
               ? 'WASD climb · Space pull up · Shift quick-climb · Z camera · F photo · E board near boat'
               : playerState.mode === 'land' || playerState.mode === 'wading'
-              ? 'WASD walk · Shift run · Space jump · Z camera · F photo · B camp'
+              ? 'WASD walk · Shift run · Space jump · Z camera · F photo · B camp · N notes · V album'
               : 'WASD swim · Space up · Ctrl dive · Shift sprint · E board near boat'
           }`}
         </div>
@@ -724,6 +754,116 @@ export const BoatUI: React.FC<BoatUIProps> = ({
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Trail notes journal overlay */}
+      {journalOpen && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#090e10]/72 px-4 py-6 backdrop-blur-sm"
+          onClick={() => onJournalOpenChange(false)}
+        >
+          <div
+            className="flex max-h-[84vh] w-full max-w-xl flex-col border border-[#f2f0ec]/16 bg-[#101619]/96 text-[#ebe8e1] shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#f2f0ec]/12 px-5 py-3">
+              <div className="flex items-center gap-2.5">
+                <BookOpen className="h-4 w-4 stroke-[1.5] text-[#e8e5de]/75" />
+                <span className="text-[13px] tracking-[0.03em] text-[#f6f4ef]">Trail notes</span>
+                <span className="font-data text-[10.5px] text-[#e8e5de]/50">
+                  {notesState.collected}/{notesState.total} · {activeLoc.name}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onJournalOpenChange(false)}
+                aria-label="Close trail notes"
+                className="cursor-pointer text-[#e8e5de]/60 transition-colors hover:text-[#ffffff]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-5">
+              {notesState.notes.map((note, index) =>
+                note.collected ? (
+                  <button
+                    key={note.id}
+                    type="button"
+                    onClick={() => onReadNote({ ...note, locationName: activeLoc.name })}
+                    className="block w-full cursor-pointer border border-[#f2f0ec]/12 bg-[#f2f0ec]/[0.03] px-4 py-3 text-left transition-colors hover:border-[#f2f0ec]/35 hover:bg-[#f2f0ec]/[0.06]"
+                  >
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-[12.5px] text-[#f6f4ef]">{note.title}</span>
+                      <span className="font-data text-[9.5px] text-[#e8e5de]/35">0{index + 1}</span>
+                    </div>
+                    <div className="mt-1 line-clamp-1 text-[10.5px] text-[#e8e5de]/48">{note.body}</div>
+                  </button>
+                ) : (
+                  <div
+                    key={note.id}
+                    className="border border-dashed border-[#f2f0ec]/10 px-4 py-3 text-[#e8e5de]/32"
+                  >
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-[12px] tracking-[0.02em]">Undiscovered trail note</span>
+                      <span className="font-data text-[9.5px]">0{index + 1}</span>
+                    </div>
+                    <div className="mt-1 text-[10.5px]">
+                      Look near the shoreline, the grove and the high ground.
+                    </div>
+                  </div>
+                )
+              )}
+              {notesState.notes.length === 0 && (
+                <div className="py-10 text-center text-[12px] text-[#e8e5de]/50">
+                  No trail notes are recorded for this area yet.
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-between border-t border-[#f2f0ec]/12 px-5 py-2.5 text-[10.5px] text-[#e8e5de]/45">
+              <span>Walk close to a glowing page to collect and read it.</span>
+              <span className="font-data">
+                All areas {notesState.collectedAll}/{notesState.totalAll}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Trail note reader */}
+      {readingNote && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#090e10]/72 px-4 py-6 backdrop-blur-sm"
+          onClick={onCloseNote}
+        >
+          <div
+            className="w-full max-w-lg border border-[#e8d7b4]/30 px-8 py-8 text-[#2f2a20] shadow-2xl"
+            style={{
+              backgroundImage:
+                'linear-gradient(135deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 45%), linear-gradient(180deg, #f4ead2, #e9dcc0)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between text-[9.5px] uppercase tracking-[0.2em] text-[#5e5138]/70">
+              <span>Trail note</span>
+              <span>{readingNote.locationName}</span>
+            </div>
+            <h2 className="mt-4 text-[20px] font-medium tracking-[0.01em] text-[#2a2419]">
+              {readingNote.title}
+            </h2>
+            <div className="my-4 h-px w-12 bg-[#6b5a3c]/35" />
+            <p className="text-[13.5px] leading-[1.75] text-[#3b3324]">{readingNote.body}</p>
+            <div className="mt-7 flex items-center justify-between">
+              <span className="font-data text-[10px] text-[#5e5138]/55">Added to your journal</span>
+              <button
+                type="button"
+                onClick={onCloseNote}
+                className="cursor-pointer border border-[#3b3324]/25 px-4 py-1.5 text-[10.5px] uppercase tracking-[0.14em] text-[#2f2a20]/85 transition-colors hover:border-[#3b3324]/60 hover:text-[#1e1a12]"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1144,6 +1284,21 @@ export const BoatUI: React.FC<BoatUIProps> = ({
               <span className="whitespace-nowrap">{CAMERA_LABEL[cameraMode]}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => onJournalOpenChange(!journalOpen)}
+            title="Trail notes journal (N)"
+            aria-label="Open trail notes journal"
+            className="relative flex items-center gap-1 text-[#f2f0ec]/82 hover:text-[#ffffff] cursor-pointer transition-colors"
+          >
+            <BookOpen className="w-4 h-4 stroke-[1.6]" />
+            {notesState.total > 0 && (
+              <span className="font-data text-[10px] text-[#e8e5de]/60">
+                {notesState.collected}/{notesState.total}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"

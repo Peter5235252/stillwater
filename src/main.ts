@@ -72,6 +72,15 @@ import { WeatherMode, WeatherSystem, createWeatherSystem } from './weather';
 import { GamepadReader, GamepadSnapshot } from './gamepad';
 import type { AlbumPhoto } from './album';
 import {
+  CollectedTrailNote,
+  TrailNotesHudState,
+  buildTrailNotesState,
+  createTrailNoteSpots,
+  getTrailNotesForLocation,
+  loadCollectedNotes,
+  saveCollectedNotes,
+} from './notes';
+import {
   ExplorationHudState,
   Landmark,
   createLandmarks,
@@ -148,6 +157,9 @@ export interface EngineCallbacks {
   onPhotoState: (state: PhotoHudState) => void;
   onPhotoCapture: (photo: AlbumPhoto) => void;
   onToggleAlbum: () => void;
+  onNotesUpdate: (state: TrailNotesHudState) => void;
+  onNoteCollected: (note: CollectedTrailNote) => void;
+  onToggleJournal: () => void;
   onPointerLockChanged: (locked: boolean) => void;
   onPauseChanged: (paused: boolean) => void;
   onGamepadChanged: (connected: boolean, id: string) => void;
@@ -315,6 +327,21 @@ export class StillwaterEngine {
   private campfireGroup: THREE.Group | null = null;
   private campfireLight: THREE.PointLight | null = null;
   private campfireFlame: THREE.Mesh | null = null;
+  // Collectible trail notes
+  private trailNoteGroup: THREE.Group | null = null;
+  private trailNotes: Array<{
+    id: string;
+    title: string;
+    body: string;
+    x: number;
+    y: number;
+    z: number;
+    baseY: number;
+    root: THREE.Object3D;
+    phase: number;
+    collected: boolean;
+  }> = [];
+  private collectedNotesMap: Record<string, string[]> = loadCollectedNotes();
   private readonly _photoVec = new THREE.Vector3();
   private readonly _savedFogColor = new THREE.Color();
   private readonly _underFogColor = new THREE.Color();
@@ -1023,6 +1050,7 @@ export class StillwaterEngine {
     this.cb.onPhotoState(this.photoState);
     this.emitObjectivesState();
     this.emitPlayerState();
+    this.setupTrailNotes(loc);
 
     this.applyGraphicsToScene();
     if (this.wireframeMode) {
@@ -1096,6 +1124,122 @@ export class StillwaterEngine {
     }
   }
 
+  private setupTrailNotes(loc: LocationConfig): void {
+    this.disposeTrailNotes();
+    const defs = getTrailNotesForLocation(loc.id);
+    const spots = createTrailNoteSpots(loc, this.sampler, this.landmarks, this.obstacles);
+    if (defs.length === 0 || spots.length === 0) {
+      this.emitNotesState();
+      return;
+    }
+
+    const group = new THREE.Group();
+    group.name = 'trail_notes';
+    const collected = new Set(this.collectedNotesMap[loc.id] ?? []);
+
+    const paperMat = new THREE.MeshStandardNodeMaterial();
+    paperMat.color = new THREE.Color('#f3e5c5');
+    paperMat.roughness = 0.7;
+    paperMat.emissive = new THREE.Color('#ffce86');
+    paperMat.emissiveIntensity = 0.7;
+
+    const beamMat = new THREE.MeshBasicNodeMaterial();
+    beamMat.color = new THREE.Color('#ffe0a3');
+    beamMat.transparent = true;
+    beamMat.opacity = 0.15;
+    beamMat.blending = THREE.AdditiveBlending;
+    beamMat.depthWrite = false;
+    beamMat.side = THREE.DoubleSide;
+
+    const paperGeo = new THREE.BoxGeometry(0.3, 0.4, 0.055);
+    const beamGeo = new THREE.CylinderGeometry(0.07, 0.32, 1.9, 10, 1, true);
+
+    for (let i = 0; i < spots.length; i++) {
+      const spot = spots[i];
+      const def = defs.find((d) => d.id === spot.noteId);
+      if (!def) continue;
+      const root = new THREE.Group();
+      const paper = new THREE.Mesh(paperGeo, paperMat);
+      paper.rotation.z = 0.12;
+      paper.castShadow = true;
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = -0.5;
+      root.add(paper, beam);
+      const baseY = spot.y + 0.95;
+      root.position.set(spot.x, baseY, spot.z);
+      const isCollected = collected.has(def.id);
+      root.visible = !isCollected;
+      group.add(root);
+      this.trailNotes.push({
+        id: def.id,
+        title: def.title,
+        body: def.body,
+        x: spot.x,
+        y: spot.y,
+        z: spot.z,
+        baseY,
+        root,
+        phase: i * 1.73 + loc.seed * 0.01,
+        collected: isCollected,
+      });
+    }
+
+    this.scene.add(group);
+    this.trailNoteGroup = group;
+    this.emitNotesState();
+  }
+
+  private disposeTrailNotes(): void {
+    if (this.trailNoteGroup) {
+      this.scene?.remove(this.trailNoteGroup);
+      this.trailNoteGroup.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = (mesh as unknown as { material?: THREE.Material | THREE.Material[] }).material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      });
+    }
+    this.trailNoteGroup = null;
+    this.trailNotes = [];
+  }
+
+  private emitNotesState(): void {
+    this.cb.onNotesUpdate(buildTrailNotesState(this.activeLoc.id, this.collectedNotesMap));
+  }
+
+  private updateTrailNotes(dt: number): void {
+    if (this.trailNotes.length === 0) return;
+    const viewerX = this.player?.active ? this.player.position.x : (this.boat?.position.x ?? 0);
+    const viewerY = this.player?.active ? this.player.position.y : 0;
+    const viewerZ = this.player?.active ? this.player.position.z : (this.boat?.position.z ?? 0);
+    let changed = false;
+    const t = this.elapsedTime;
+    for (const note of this.trailNotes) {
+      if (note.collected) continue;
+      note.root.position.y = note.baseY + Math.sin(t * 1.7 + note.phase) * 0.11;
+      note.root.rotation.y = t * 0.8 + note.phase;
+      if (this.transitioning) continue;
+      const horizontal = Math.hypot(note.x - viewerX, note.z - viewerZ);
+      if (horizontal < 3.4 && Math.abs(viewerY - note.y) < 6.5) {
+        note.collected = true;
+        note.root.visible = false;
+        const set = new Set(this.collectedNotesMap[this.activeLoc.id] ?? []);
+        set.add(note.id);
+        this.collectedNotesMap[this.activeLoc.id] = Array.from(set);
+        saveCollectedNotes(this.collectedNotesMap);
+        this.cb.onNoteCollected({
+          id: note.id,
+          title: note.title,
+          body: note.body,
+          locationName: this.activeLoc.name,
+        });
+        changed = true;
+      }
+    }
+    if (changed) this.emitNotesState();
+  }
+
   private getWireframeTargets(): WireframeTargets {
     const hidden: THREE.Object3D[] = [...(this.vegetation?.atmosphericObjects ?? [])];
     if (this.wildlife) hidden.push(this.wildlife.group);
@@ -1113,6 +1257,7 @@ export class StillwaterEngine {
   private disposeLocationScene(): void {
     this.culling.clearScene();
     this.disposeCampScene();
+    this.disposeTrailNotes();
     if (this.weather) {
       this.scene.remove(this.weather.group);
       this.weather.dispose();
@@ -2438,6 +2583,7 @@ export class StillwaterEngine {
       }
       this.updateCamp(dt);
       this.updateObjectives(dt);
+      this.updateTrailNotes(dt);
       this.updatePhotoState(dt);
 
       // Update dynamic weather transitions (Fog / Rain overcast, fog density, calm cinema grade, rain streaks & splashes)
@@ -2684,6 +2830,9 @@ export class StillwaterEngine {
         break;
       case 'KeyV':
         this.cb.onToggleAlbum();
+        break;
+      case 'KeyN':
+        this.cb.onToggleJournal();
         break;
       case 'KeyB':
         this.tryBuildCamp();

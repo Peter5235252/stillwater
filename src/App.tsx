@@ -23,6 +23,7 @@ import {
   loadAlbumPhotos,
   removeAlbumPhoto,
 } from './album';
+import { CollectedTrailNote, TrailNotesHudState } from './notes';
 
 const EMPTY_CULL_STATS: CullingStats = {
   total: 0,
@@ -114,6 +115,15 @@ export default function App() {
   const [photoFlashKey, setPhotoFlashKey] = useState(0);
   const [albumPhotos, setAlbumPhotos] = useState<AlbumPhoto[]>(() => loadAlbumPhotos());
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [notesState, setNotesState] = useState<TrailNotesHudState>({
+    collected: 0,
+    total: 0,
+    notes: [],
+    collectedAll: 0,
+    totalAll: 0,
+  });
+  const [readingNote, setReadingNote] = useState<CollectedTrailNote | null>(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -241,6 +251,9 @@ export default function App() {
           }
         },
         onToggleAlbum: () => setAlbumOpen((prev) => !prev),
+        onNotesUpdate: (state) => setNotesState(state),
+        onNoteCollected: (note) => setReadingNote(note),
+        onToggleJournal: () => setJournalOpen((prev) => !prev),
         onPointerLockChanged: (locked) => setPointerLocked(locked),
         onPauseChanged: (isPaused) => setPaused(isPaused),
         onGamepadChanged: (connected, id) => setGamepad({ connected, id }),
@@ -463,6 +476,12 @@ export default function App() {
           onAlbumOpenChange={setAlbumOpen}
           onRemoveAlbumPhoto={(id) => setAlbumPhotos((prev) => removeAlbumPhoto(prev, id))}
           onClearAlbum={() => setAlbumPhotos(clearAlbumPhotos())}
+          notesState={notesState}
+          journalOpen={journalOpen}
+          onJournalOpenChange={setJournalOpen}
+          readingNote={readingNote}
+          onReadNote={setReadingNote}
+          onCloseNote={() => setReadingNote(null)}
         />
       )}
     </div>
