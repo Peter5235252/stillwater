@@ -59,6 +59,7 @@ export interface BoatUIProps {
   photoState: PhotoHudState;
   paused: boolean;
   onUiModalChange: (open: boolean) => void;
+  gamepad: { connected: boolean; id: string };
 }
 
 const CAMERA_LABEL: Record<CameraMode, string> = {
@@ -252,6 +253,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
   photoState,
   paused,
   onUiModalChange,
+  gamepad,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -535,7 +537,7 @@ export const BoatUI: React.FC<BoatUIProps> = ({
             hintsFaded ? 'opacity-25' : 'opacity-80'
           }`}
         >
-          {`${pointerLocked ? 'L free cursor' : 'Click / L mouse look'} · ${
+          {`${pointerLocked ? 'L free cursor' : 'Click / L mouse look'}${gamepad.connected ? ' · Gamepad' : ''} · ${
             playerState.mode === 'boat'
               ? `WASD · C view · E ${playerState.shoreNearby ? 'go ashore' : 'swim'} · P cruise · 1–${LOCATIONS.length} places · H`
               : playerState.mode === 'climbing'
@@ -895,6 +897,15 @@ export const BoatUI: React.FC<BoatUIProps> = ({
               <span className="font-data shrink-0">{rendererBackend}</span>
               <span className="font-data truncate" title={hardware.gpuLabel}>
                 {hardware.gpuLabel}
+              </span>
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-3 text-[10.5px] text-[#ebe8e1]/44">
+              <span>Gamepad</span>
+              <span
+                className={`font-data truncate ${gamepad.connected ? 'text-[#c9e6d8]/80' : ''}`}
+                title={gamepad.connected ? gamepad.id : 'No gamepad detected'}
+              >
+                {gamepad.connected ? gamepad.id : 'Not connected'}
               </span>
             </div>
           </div>

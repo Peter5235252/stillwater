@@ -69,6 +69,7 @@ import {
 import { CullingStats, SceneCullingManager, WireframeTargets } from './culling';
 import { WildlifeSystem, createWildlifeSystem } from './wildlife';
 import { WeatherMode, WeatherSystem, createWeatherSystem } from './weather';
+import { GamepadReader, GamepadSnapshot } from './gamepad';
 import {
   ExplorationHudState,
   Landmark,
@@ -147,6 +148,7 @@ export interface EngineCallbacks {
   onPhotoCapture: (name: string, note: string) => void;
   onPointerLockChanged: (locked: boolean) => void;
   onPauseChanged: (paused: boolean) => void;
+  onGamepadChanged: (connected: boolean, id: string) => void;
   onError: (msg: string) => void;
 }
 
@@ -220,6 +222,20 @@ export class StillwaterEngine {
     touchThrottle: 0,
     touchSteer: 0,
   };
+  private readonly _playerInputScratch: PlayerInput = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    jump: false,
+    dive: false,
+    sprint: false,
+    touchThrottle: 0,
+    touchSteer: 0,
+  };
+  private gamepadReader = new GamepadReader();
+  private gamepadSnapshot: GamepadSnapshot | null = null;
+  private gamepadConnected = false;
   private wireframeMode = false;
   private soundscape: SoundscapeEngine;
 
@@ -2096,11 +2112,52 @@ export class StillwaterEngine {
     }
   }
 
+  private pollGamepad(dt: number, allowActions: boolean): void {
+    const res = this.gamepadReader.poll();
+    if (res.connectionChanged) {
+      this.gamepadConnected = res.connected;
+      this.cb.onGamepadChanged(res.connected, res.id);
+    }
+    const gp = res.snapshot;
+    if (!gp) {
+      this.gamepadSnapshot = null;
+      return;
+    }
+
+    if (gp.pausePressed) {
+      if (this.isPaused()) {
+        this.resumeFromPause();
+      } else {
+        this.lockPaused = true;
+        if (this.isPointerLocked()) {
+          this.suppressNextLockPause = true;
+          document.exitPointerLock();
+        }
+        this.syncPausedState();
+      }
+    }
+
+    if (!allowActions || this.isPaused()) {
+      this.gamepadSnapshot = null;
+      return;
+    }
+
+    if (gp.interactPressed) this.toggleExitBoat();
+    if (gp.zoomPressed) this.toggleFieldCamera();
+    if (gp.photoPressed) this.capturePhoto();
+    if (gp.cameraPressed) this.cycleCamera();
+    if (gp.lookX !== 0 || gp.lookY !== 0) {
+      this.applyLookDelta(gp.lookX * 480 * dt, gp.lookY * 480 * dt);
+    }
+    this.gamepadSnapshot = gp;
+  }
+
   private tick = (now: number): void => {
     if (this.disposed) return;
 
     if (this.isPaused()) {
       this.lastTimestamp = now;
+      this.pollGamepad(0, false);
       if (this.scene && this.camera) this.renderOnce();
       this.frameId = requestAnimationFrame(this.tick);
       return;
@@ -2109,11 +2166,27 @@ export class StillwaterEngine {
     const rawFrameMs = Math.max(4, Math.min(250, now - this.lastTimestamp || 16.67));
     const dt = Math.min(0.05, Math.max(0.001, rawFrameMs * 0.001));
     this.lastTimestamp = now;
+
+    this.pollGamepad(dt, true);
+    if (this.lockPaused) {
+      if (this.scene && this.camera) this.renderOnce();
+      this.frameId = requestAnimationFrame(this.tick);
+      return;
+    }
+
     this.elapsedTime += dt;
 
     if (this.boat && this.sky && this.water && this.vegetation) {
       const inPlayerMode = Boolean(this.player?.active);
-      let activeInput = this.input;
+      const gp = this.gamepadSnapshot;
+      const gpThrottle = gp
+        ? THREE.MathUtils.clamp(-gp.moveY + gp.triggerForward - gp.triggerBack, -1, 1)
+        : 0;
+      const gpSteer = gp ? gp.moveX : 0;
+      const gpJump = gp?.jumpHeld ?? false;
+      const gpDive = gp?.diveHeld ?? false;
+      const gpSprint = gp?.sprintHeld ?? false;
+      let activeInput: BoatInput;
 
       if (inPlayerMode) {
         // Unmanned boat keeps drifting gently with waves & zero throttle
@@ -2125,7 +2198,7 @@ export class StillwaterEngine {
         this._boatInputScratch.touchThrottle = 0;
         this._boatInputScratch.touchSteer = 0;
         activeInput = this._boatInputScratch;
-      } else if (this.autopilot) {
+      } else {
         const manualActive =
           this.input.forward ||
           this.input.backward ||
@@ -2133,15 +2206,59 @@ export class StillwaterEngine {
           this.input.right ||
           this.input.brake ||
           Math.abs(this.input.touchThrottle) > 0.05 ||
-          Math.abs(this.input.touchSteer) > 0.05;
-        if (manualActive) {
+          Math.abs(this.input.touchSteer) > 0.05 ||
+          Math.abs(gpThrottle) > 0.05 ||
+          Math.abs(gpSteer) > 0.05 ||
+          gpJump;
+        if (this.autopilot && manualActive) {
           this.setAutopilot(false);
-        } else {
+        }
+        if (this.autopilot) {
+          this._boatInputScratch.forward = false;
+          this._boatInputScratch.backward = false;
+          this._boatInputScratch.left = false;
+          this._boatInputScratch.right = false;
+          this._boatInputScratch.brake = false;
           this._boatInputScratch.touchThrottle = 0.36;
           this._boatInputScratch.touchSteer = this.computeAutopilotSteer(dt);
-          activeInput = this._boatInputScratch;
+        } else {
+          this._boatInputScratch.forward = this.input.forward;
+          this._boatInputScratch.backward = this.input.backward;
+          this._boatInputScratch.left = this.input.left;
+          this._boatInputScratch.right = this.input.right;
+          this._boatInputScratch.brake = this.input.brake || gpJump;
+          this._boatInputScratch.touchThrottle = THREE.MathUtils.clamp(
+            this.input.touchThrottle + gpThrottle,
+            -1,
+            1
+          );
+          this._boatInputScratch.touchSteer = THREE.MathUtils.clamp(
+            this.input.touchSteer + gpSteer,
+            -1,
+            1
+          );
         }
+        activeInput = this._boatInputScratch;
       }
+
+      // Merge keyboard/touch/gamepad into the player input scratch
+      this._playerInputScratch.forward = this.playerInput.forward;
+      this._playerInputScratch.backward = this.playerInput.backward;
+      this._playerInputScratch.left = this.playerInput.left;
+      this._playerInputScratch.right = this.playerInput.right;
+      this._playerInputScratch.jump = this.playerInput.jump || gpJump;
+      this._playerInputScratch.dive = this.playerInput.dive || gpDive;
+      this._playerInputScratch.sprint = this.playerInput.sprint || gpSprint;
+      this._playerInputScratch.touchThrottle = THREE.MathUtils.clamp(
+        this.playerInput.touchThrottle + gpThrottle,
+        -1,
+        1
+      );
+      this._playerInputScratch.touchSteer = THREE.MathUtils.clamp(
+        this.playerInput.touchSteer + gpSteer,
+        -1,
+        1
+      );
 
       const viewerX = inPlayerMode && this.player ? this.player.eyePosition.x : this.boat.position.x;
       const viewerZ = inPlayerMode && this.player ? this.player.eyePosition.z : this.boat.position.z;
@@ -2174,7 +2291,7 @@ export class StillwaterEngine {
           this.obstacles,
           this.boat.position,
           this.boat.heading,
-          this.playerInput,
+          this._playerInputScratch,
           this.camera,
           {
             onFootstep: (step) => {
@@ -2210,7 +2327,7 @@ export class StillwaterEngine {
           speed: this.player.speed,
           maxSpeed: 5.9,
           mode: this.player.mode,
-          sprinting: this.playerInput.sprint,
+          sprinting: this._playerInputScratch.sprint,
           stamina: this.player.stamina,
         });
 

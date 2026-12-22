@@ -77,6 +77,7 @@ export default function App() {
   const [pointerLocked, setPointerLocked] = useState(false);
   const [paused, setPaused] = useState(false);
   const [uiModalOpen, setUiModalOpen] = useState(false);
+  const [gamepad, setGamepad] = useState<{ connected: boolean; id: string }>({ connected: false, id: '' });
   const [exploration, setExploration] = useState<ExplorationHudState>({
     discovered: 0,
     total: 0,
@@ -131,6 +132,39 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [gameMode, ready, error]);
+
+  // Gamepad mode selection on the start overlay (A = Exploration, B = Objective)
+  useEffect(() => {
+    if (gameMode !== null || !ready || error) return;
+    let raf = 0;
+    let prevDown: boolean[] = [];
+    const poll = () => {
+      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+      let pad: Gamepad | null = null;
+      for (const candidate of pads) {
+        if (candidate && candidate.connected) {
+          pad = candidate;
+          break;
+        }
+      }
+      if (pad) {
+        const down = pad.buttons.map((b) => Boolean(b && (b.pressed || (typeof b.value === 'number' && b.value > 0.5))));
+        if (down[0] && !prevDown[0]) {
+          engineRef.current?.setGameMode('exploration');
+          setGameMode('exploration');
+        } else if (down[1] && !prevDown[1]) {
+          engineRef.current?.setGameMode('objective');
+          setGameMode('objective');
+        }
+        prevDown = down;
+      } else {
+        prevDown = [];
+      }
+      raf = requestAnimationFrame(poll);
+    };
+    raf = requestAnimationFrame(poll);
+    return () => cancelAnimationFrame(raf);
   }, [gameMode, ready, error]);
 
   // Persist user preset and custom overrides locally
@@ -191,6 +225,7 @@ export default function App() {
         },
         onPointerLockChanged: (locked) => setPointerLocked(locked),
         onPauseChanged: (isPaused) => setPaused(isPaused),
+        onGamepadChanged: (connected, id) => setGamepad({ connected, id }),
         onError: (msg) => setError(msg),
       },
       initial.preset,
@@ -308,7 +343,7 @@ export default function App() {
               </button>
             </div>
             <div className="mt-5 text-[10px] tracking-[0.06em] text-[#e8e5de]/38">
-              Press 1 or 2 · Click to capture the mouse after starting
+              Press 1 or 2 · Gamepad A Exploration / B Objective · Click to capture the mouse after starting
             </div>
           </div>
         </div>
@@ -404,6 +439,7 @@ export default function App() {
           photoState={photoState}
           paused={paused}
           onUiModalChange={setUiModalOpen}
+          gamepad={gamepad}
         />
       )}
     </div>
