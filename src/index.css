@@ -104,3 +104,26 @@ input[type='range'].minimal-slider::-moz-range-thumb {
   border: 1px solid rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
+
+/* Whisper-quiet scrollbars inside the pause menu */
+.pause-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(242, 240, 236, 0.18) transparent;
+}
+
+.pause-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.pause-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pause-scroll::-webkit-scrollbar-thumb {
+  background: rgba(242, 240, 236, 0.16);
+  border-radius: 9999px;
+}
+
+.pause-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(242, 240, 236, 0.28);
+}

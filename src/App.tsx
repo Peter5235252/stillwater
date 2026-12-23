@@ -4,6 +4,7 @@ import { ObjectivesHudState } from './objectives';
 import { LOCATIONS, LocationId } from './locations';
 import { CameraMode } from './boat';
 import { BoatUI } from './ui';
+import { NoteReader, PauseMenu, PauseMenuTab } from './pause-menu';
 import {
   GraphicsPresetId,
   GraphicsSettings,
@@ -91,7 +92,9 @@ export default function App() {
   const [fading, setFading] = useState(false);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [uiModalOpen, setUiModalOpen] = useState(false);
+  const [pauseMenuTab, setPauseMenuTab] = useState<PauseMenuTab>('settings');
+  const pausedRef = useRef(false);
+  const readerPausesGameRef = useRef(false);
   const [gamepad, setGamepad] = useState<{ connected: boolean; id: string }>({ connected: false, id: '' });
   const [exploration, setExploration] = useState<ExplorationHudState>({
     discovered: 0,
@@ -121,8 +124,6 @@ export default function App() {
   });
   const [photoFlashKey, setPhotoFlashKey] = useState(0);
   const [albumPhotos, setAlbumPhotos] = useState<AlbumPhoto[]>(() => loadAlbumPhotos());
-  const [albumOpen, setAlbumOpen] = useState(false);
-  const [journalOpen, setJournalOpen] = useState(false);
   const [notesState, setNotesState] = useState<TrailNotesHudState>({
     collected: 0,
     total: 0,
@@ -131,6 +132,14 @@ export default function App() {
     totalAll: 0,
   });
   const [readingNote, setReadingNote] = useState<CollectedTrailNote | null>(null);
+  const openNote = (note: CollectedTrailNote) => {
+    readerPausesGameRef.current = !pausedRef.current;
+    setReadingNote(note);
+  };
+  const closeNote = () => {
+    readerPausesGameRef.current = false;
+    setReadingNote(null);
+  };
   const [liveWeatherEnabled, setLiveWeatherEnabled] = useState<boolean>(() => {
     try {
       const raw = window.localStorage.getItem(LIVE_WEATHER_KEY);
@@ -216,10 +225,17 @@ export default function App() {
     });
   }, [graphicsPreset, effectiveSettings]);
 
-  // Pause simulation while the start overlay or any UI modal (settings, journal, album) is open
   useEffect(() => {
-    engineRef.current?.setExternalPaused(gameMode === null || uiModalOpen);
-  }, [gameMode, uiModalOpen, ready]);
+    pausedRef.current = paused;
+  }, [paused]);
+
+  // Pause simulation while the start overlay or a trail-note reader opened during play is active.
+  // The ESC pause menu pauses via the engine's own pointer-lock pause state.
+  useEffect(() => {
+    engineRef.current?.setExternalPaused(
+      gameMode === null || (readingNote !== null && readerPausesGameRef.current)
+    );
+  }, [gameMode, readingNote, ready]);
 
   // Persist real-time weather toggle
   useEffect(() => {
@@ -328,10 +344,16 @@ export default function App() {
             setAlbumPhotos((prev) => addAlbumPhoto(prev, photo));
           }
         },
-        onToggleAlbum: () => setAlbumOpen((prev) => !prev),
+        onToggleAlbum: () => {
+          setPauseMenuTab('photos');
+          engineRef.current?.openPauseMenu();
+        },
         onNotesUpdate: (state) => setNotesState(state),
-        onNoteCollected: (note) => setReadingNote(note),
-        onToggleJournal: () => setJournalOpen((prev) => !prev),
+        onNoteCollected: (note) => openNote(note),
+        onToggleJournal: () => {
+          setPauseMenuTab('journal');
+          engineRef.current?.openPauseMenu();
+        },
         onPointerLockChanged: (locked) => setPointerLocked(locked),
         onPauseChanged: (isPaused) => setPaused(isPaused),
         onGamepadChanged: (connected, id) => setGamepad({ connected, id }),
@@ -458,24 +480,6 @@ export default function App() {
         </div>
       )}
 
-      {/* ESC / pointer-lock pause overlay */}
-      {ready && !error && gameMode !== null && paused && !uiModalOpen && (
-        <button
-          type="button"
-          onClick={() => engineRef.current?.resumeFromPause()}
-          className="fixed inset-0 z-30 flex w-full cursor-pointer flex-col items-center justify-center gap-2 bg-[#090e10]/58 px-6 text-center backdrop-blur-[2px]"
-        >
-          <span className="text-[11px] uppercase tracking-[0.34em] text-[#e8e5de]/55">Stillwater</span>
-          <span className="text-[24px] font-normal tracking-[0.04em] text-[#f6f4ef]">Paused</span>
-          <span className="mt-1 text-[11.5px] tracking-[0.04em] text-[#e8e5de]/62">
-            Click anywhere to resume · ESC pauses
-          </span>
-          <span className="mt-4 border border-[#f2f0ec]/25 px-4 py-1.5 text-[10.5px] uppercase tracking-[0.16em] text-[#f2f0ec]/85">
-            Resume
-          </span>
-        </button>
-      )}
-
       {photoFlashKey > 0 && (
         <div
           key={photoFlashKey}
@@ -499,28 +503,42 @@ export default function App() {
         </div>
       )}
 
-      {/* Strictly minimalist overlay */}
+      {/* Minimal cinematic in-game HUD */}
       {ready && !error && (
         <BoatUI
           activeLocation={activeLocation}
-          onSelectLocation={(id) => engineRef.current?.switchLocation(id)}
-          speedKnots={speedKnots}
-          cameraMode={cameraMode}
-          onCycleCamera={() => engineRef.current?.cycleCamera()}
-          muted={muted}
-          onToggleMute={() => engineRef.current?.toggleMute()}
-          rendererBackend={rendererBackend}
-          sunShift={sunShift}
-          onChangeSunShift={(v) => {
-            setSunShift(v);
-            engineRef.current?.setSunShift(v);
-          }}
-          weatherMode={weatherMode}
-          onChangeWeather={(mode) => engineRef.current?.setWeatherMode(mode)}
-          autopilot={autopilot}
-          onToggleAutopilot={() => engineRef.current?.toggleAutopilot()}
+          hudVisible={hudVisible}
+          paused={paused}
+          pointerLocked={pointerLocked}
           playerState={playerState}
-          onToggleExitBoat={() => engineRef.current?.toggleExitBoat()}
+          toast={toast}
+          photoState={photoState}
+          onTouchThrottle={(v) => engineRef.current?.setTouchThrottle(v)}
+          onTouchSteer={(v) => engineRef.current?.setTouchSteer(v)}
+        />
+      )}
+
+      {/* ESC pause menu: settings, journal, photographs, places and guide */}
+      {ready && !error && gameMode !== null && paused && !readingNote && (
+        <PauseMenu
+          activeTab={pauseMenuTab}
+          onChangeTab={setPauseMenuTab}
+          onResume={() => engineRef.current?.resumeFromPause()}
+          activeLocation={activeLocation}
+          onSelectLocation={(id) => engineRef.current?.switchLocation(id)}
+          gameMode={gameMode}
+          onChangeMode={() => {
+            engineRef.current?.setGameMode('exploration');
+            setGameMode(null);
+          }}
+          exploration={exploration}
+          objectives={objectives}
+          onTrackObjective={(id) => engineRef.current?.setTrackedObjective(id)}
+          notesState={notesState}
+          onReadNote={openNote}
+          albumPhotos={albumPhotos}
+          onRemoveAlbumPhoto={(id) => setAlbumPhotos((prev) => removeAlbumPhoto(prev, id))}
+          onClearAlbum={() => setAlbumPhotos(clearAlbumPhotos())}
           graphicsPreset={graphicsPreset}
           activeTier={activeTier}
           currentFps={currentFps}
@@ -533,40 +551,31 @@ export default function App() {
           wireframeMode={wireframeMode}
           onToggleWireframe={handleToggleWireframe}
           cullingStats={cullingStats}
-          hudVisible={hudVisible}
-          onTouchThrottle={(v) => engineRef.current?.setTouchThrottle(v)}
-          onTouchSteer={(v) => engineRef.current?.setTouchSteer(v)}
-          exploration={exploration}
-          toast={toast}
-          pointerLocked={pointerLocked}
-          gameMode={gameMode ?? 'exploration'}
-          objectives={objectives}
-          onTrackObjective={(id) => engineRef.current?.setTrackedObjective(id)}
-          onChangeMode={() => {
-            engineRef.current?.setGameMode('exploration');
-            setGameMode(null);
+          sunShift={sunShift}
+          onChangeSunShift={(v) => {
+            setSunShift(v);
+            engineRef.current?.setSunShift(v);
           }}
-          photoState={photoState}
-          paused={paused}
-          onUiModalChange={setUiModalOpen}
-          gamepad={gamepad}
-          albumPhotos={albumPhotos}
-          albumOpen={albumOpen}
-          onAlbumOpenChange={setAlbumOpen}
-          onRemoveAlbumPhoto={(id) => setAlbumPhotos((prev) => removeAlbumPhoto(prev, id))}
-          onClearAlbum={() => setAlbumPhotos(clearAlbumPhotos())}
-          notesState={notesState}
-          journalOpen={journalOpen}
-          onJournalOpenChange={setJournalOpen}
-          readingNote={readingNote}
-          onReadNote={setReadingNote}
-          onCloseNote={() => setReadingNote(null)}
+          weatherMode={weatherMode}
+          onChangeWeather={(mode) => engineRef.current?.setWeatherMode(mode)}
           liveWeatherEnabled={liveWeatherEnabled}
           liveWeather={liveWeather}
           onToggleLiveWeather={() => setLiveWeatherEnabled((prev) => !prev)}
           onRefreshLiveWeather={() => setLiveWeatherRefresh((n) => n + 1)}
+          muted={muted}
+          onToggleMute={() => engineRef.current?.toggleMute()}
+          autopilot={autopilot}
+          onToggleAutopilot={() => engineRef.current?.toggleAutopilot()}
+          cameraMode={cameraMode}
+          onCycleCamera={() => engineRef.current?.cycleCamera()}
+          playerState={playerState}
+          gamepad={gamepad}
+          rendererBackend={rendererBackend}
         />
       )}
+
+      {/* Trail note reader (auto-opened on collection or from the journal) */}
+      {readingNote && <NoteReader note={readingNote} onClose={closeNote} />}
     </div>
   );
 }

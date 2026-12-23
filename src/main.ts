@@ -1388,6 +1388,18 @@ export class StillwaterEngine {
     }
   }
 
+  /** Opens the pause menu (used by ESC, Start, and the Photographs/Journal shortcuts). */
+  openPauseMenu(): void {
+    if (this.disposed || this.isPaused()) return;
+    this.soundscape.unlock();
+    this.lockPaused = true;
+    if (this.isPointerLocked()) {
+      this.suppressNextLockPause = true;
+      document.exitPointerLock();
+    }
+    this.syncPausedState();
+  }
+
   /** Clears a pointer-lock pause and asks the browser to re-capture the mouse (call from a user gesture). */
   resumeFromPause(): void {
     this.soundscape.unlock();
@@ -1735,7 +1747,7 @@ export class StillwaterEngine {
       this.cb.onNotice(
         'Make camp',
         'Need more camp materials',
-        `Wood ${this.campCounts.wood}/${CAMP_COST.wood} · Stone ${this.campCounts.stone}/${CAMP_COST.stone} · Tinder ${this.campCounts.tinder}/${CAMP_COST.tinder}`
+        `Wood ${this.campCounts.wood}/${CAMP_COST.wood}   Stone ${this.campCounts.stone}/${CAMP_COST.stone}   Tinder ${this.campCounts.tinder}/${CAMP_COST.tinder}`
       );
       return;
     }
